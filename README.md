@@ -26,3 +26,7 @@ Upload a `.csv` file up to 10 MB and search across all columns. The file is pars
 ## Temporary shared access
 
 The configured credentials are shared by all employees and do not provide individual user accounts or an audit trail. Use this only for a temporary internal prototype. Before deployment, rotate the credentials and use an organization-ready identity provider or individual employee accounts.
+
+## Vercel deployment
+
+`vercel.json` selects the Next.js framework and `.next` build output, overriding a static `public` output directory. In Vercel Project Settings, use the repository root (`./`) as the Root Directory. Add `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, and `CAMPNAI_SESSION_SECRET` as Vercel Environment Variables for the environments you deploy; `.env.local` is intentionally not committed.
