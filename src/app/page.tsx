@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
@@ -47,14 +48,14 @@ export default function Home() {
   return (
     <div className="page">
       <header className="topbar">
-        <a
+        <Link
           className="brand"
-          href="https://www.campnai.com/"
-          aria-label="CampnAI home"
+          href="/"
+          aria-label="CampnAI sign-in"
         >
           <BrandMark />
           <span className="brand-name">CampnAI</span>
-        </a>
+        </Link>
         <p className="topbar-note">Employee access · Shared team account</p>
       </header>
 
@@ -164,9 +165,6 @@ export default function Home() {
         <span>© 2026 CampnAI</span>
         <nav className="footer-links" aria-label="Footer">
           <a href="mailto:hello@campnai.com">Contact</a>
-          <a href="https://www.campnai.com/" target="_blank" rel="noreferrer">
-            Visit campnai.com
-          </a>
         </nav>
       </footer>
     </div>

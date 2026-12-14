@@ -1,6 +1,7 @@
 "use client";
 
 import Papa from "papaparse";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 
@@ -124,14 +125,14 @@ export default function DashboardClient({ email }: { email: string }) {
   return (
     <div className="dashboard-shell">
       <aside className="dashboard-sidebar">
-        <a
+        <Link
           className="brand dashboard-brand"
-          href="https://www.campnai.com/"
-          aria-label="CampnAI home"
+          href="/dashboard"
+          aria-label="CampnAI dashboard"
         >
           <BrandMark />
           <span className="brand-name">CampnAI</span>
-        </a>
+        </Link>
         <p className="sidebar-label">WORKSPACE</p>
         <a className="sidebar-link active" href="#upload-search" aria-current="page">
           <GridIcon />
@@ -207,7 +208,7 @@ export default function DashboardClient({ email }: { email: string }) {
           <section className="workspace-card upload-card" aria-labelledby="upload-title">
             <div className="section-heading">
               <div>
-                <h2 id="upload-title">Your campaign data</h2>
+                <h2 id="upload-title">Your campaign data here</h2>
                 <p>Upload a CSV file to make its rows searchable.</p>
               </div>
               {fileName && (
