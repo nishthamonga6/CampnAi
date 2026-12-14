@@ -28,8 +28,9 @@ export type CsvContext = {
   evidenceRows: EvidenceRow[];
 };
 
-const MAX_COLUMNS = 40;
-const MAX_EVIDENCE_ROWS = 40;
+const MAX_COLUMNS = 30;
+const MAX_EVIDENCE_ROWS = 20;
+const MAX_CELL_LENGTH = 180;
 const MAX_DISTINCT_VALUES_TO_TRACK = 5000;
 
 export function buildCsvContext(
@@ -53,7 +54,7 @@ function profileColumn(column: string, rows: CsvRow[]): ColumnProfile {
   const examples: string[] = [];
   let populatedRows = 0;
   let numericCount = 0;
-  let numericSum = 0;
+  let numericAverage = 0;
   let numericMin = Number.POSITIVE_INFINITY;
   let numericMax = Number.NEGATIVE_INFINITY;
   let distinctValuesTruncated = false;
@@ -80,7 +81,9 @@ function profileColumn(column: string, rows: CsvRow[]): ColumnProfile {
     const numericValue = parseNumericValue(value);
     if (numericValue !== null) {
       numericCount++;
-      numericSum += numericValue;
+      numericAverage =
+        numericAverage * ((numericCount - 1) / numericCount) +
+        numericValue / numericCount;
       numericMin = Math.min(numericMin, numericValue);
       numericMax = Math.max(numericMax, numericValue);
     }
@@ -107,7 +110,7 @@ function profileColumn(column: string, rows: CsvRow[]): ColumnProfile {
           numericSummary: {
             min: numericMin,
             max: numericMax,
-            average: Number((numericSum / numericCount).toFixed(2)),
+            average: Number(numericAverage.toFixed(2)),
           },
         }
       : {}),
@@ -193,7 +196,10 @@ function selectEvidenceRows(
     .map((index) => ({
       csvRow: index + 2,
       values: Object.fromEntries(
-        columns.map((column) => [column, (rows[index][column] ?? "").slice(0, 250)]),
+        columns.map((column) => [
+          column,
+          (rows[index][column] ?? "").slice(0, MAX_CELL_LENGTH),
+        ]),
       ),
     }));
 }
