@@ -176,7 +176,7 @@ export default function DashboardClient({ email }: { email: string }) {
               <p className="dashboard-eyebrow">TEAM WORKSPACE</p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
-                Add a CSV and quickly find the campaign data you need.
+                Add a CSV and quickly find the CampnAI data you need.
               </p>
             </div>
           </div>
@@ -208,7 +208,7 @@ export default function DashboardClient({ email }: { email: string }) {
           <section className="workspace-card upload-card" aria-labelledby="upload-title">
             <div className="section-heading">
               <div>
-                <h2 id="upload-title">Your campaign data here</h2>
+                <h2 id="upload-title">Your CampnAI data here</h2>
                 <p>Upload a CSV file to make its rows searchable.</p>
               </div>
               {fileName && (

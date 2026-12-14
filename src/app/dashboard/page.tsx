@@ -5,7 +5,7 @@ import DashboardClient from "./dashboard-client";
 
 export const metadata: Metadata = {
   title: "Dashboard — CampnAI",
-  description: "Upload and search your team's campaign CSV data.",
+  description: "Upload and search your team's CampnAI CSV data.",
 };
 
 export default async function DashboardPage() {
