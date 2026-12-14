@@ -468,7 +468,7 @@ export default function DashboardClient({
             <div className="section-heading assistant-heading">
               <div>
                 <h2 id="assistant-title">Ask CampnAi</h2>
-                <p>Ask anything, or get answers grounded in your campaign data.</p>
+                <p>Ask anything, or get answers grounded in your CSV data.</p>
               </div>
               <span className={`provider-badge${aiProvider ? " is-configured" : ""}`}>
                 <SparkleIcon />
@@ -541,14 +541,14 @@ export default function DashboardClient({
                   <button
                     type="button"
                     disabled={isSendingChat}
-                    onClick={() => void askAssistant("Summarize the main patterns and useful takeaways in this campaign dataset.")}
+                    onClick={() => void askAssistant("Summarize the main patterns and useful takeaways in this dataset.")}
                   >
                     Summarize this data
                   </button>
                   <button
                     type="button"
                     disabled={isSendingChat}
-                    onClick={() => void askAssistant("Recommend three practical next steps based on the strongest and weakest signals in this campaign dataset.")}
+                    onClick={() => void askAssistant("Recommend three practical next steps based on the strongest and weakest signals in this dataset.")}
                   >
                     Get AI recommendations
                   </button>
@@ -572,16 +572,16 @@ export default function DashboardClient({
                   <button
                     type="button"
                     disabled={isSendingChat}
-                    onClick={() => void askAssistant("Brainstorm three creative campaign ideas for a new product launch.")}
+                    onClick={() => void askAssistant("Brainstorm three creative ideas for a new product launch.")}
                   >
-                    Brainstorm campaign ideas
+                    Brainstorm product ideas
                   </button>
                   <button
                     type="button"
                     disabled={isSendingChat}
-                    onClick={() => void askAssistant("Help me write a concise campaign brief template.")}
+                    onClick={() => void askAssistant("Help me write a concise project brief template.")}
                   >
-                    Draft a campaign brief
+                    Draft a project brief
                   </button>
                 </>
               )}
