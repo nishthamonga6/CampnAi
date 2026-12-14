@@ -29,4 +29,4 @@ The configured credentials are shared by all employees and do not provide indivi
 
 ## Vercel deployment
 
-`vercel.json` selects the Next.js framework and `.next` build output, overriding a static `public` output directory. In Vercel Project Settings, use the repository root (`./`) as the Root Directory. Add `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, and `CAMPNAI_SESSION_SECRET` as Vercel Environment Variables for the environments you deploy; `.env.local` is intentionally not committed.
+`vercel.json` selects the Next.js framework and `.next` build output, overriding a static `public` output directory. In Vercel Project Settings, use the repository root (`./`) as the Root Directory. Add `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, and `CAMPNAI_SESSION_SECRET` as Vercel Environment Variables for the environments you deploy, then redeploy. Vercel does not load `.env.example`; it is only a template. `.env.local` is intentionally not committed.

@@ -42,12 +42,20 @@ export async function POST(request: Request) {
     );
   }
 
-  const configuredEmail = process.env.CAMPNAI_TEAM_EMAIL?.trim().toLowerCase();
+  const configuredEmailValue = process.env.CAMPNAI_TEAM_EMAIL?.trim();
+  const configuredEmail = configuredEmailValue?.toLowerCase();
   const configuredPassword = process.env.CAMPNAI_TEAM_PASSWORD;
   const sessionSecret = process.env.CAMPNAI_SESSION_SECRET;
   if (!configuredEmail || !configuredPassword || !sessionSecret) {
+    const missingVariables = [];
+    if (!configuredEmail) missingVariables.push("CAMPNAI_TEAM_EMAIL");
+    if (!configuredPassword) missingVariables.push("CAMPNAI_TEAM_PASSWORD");
+    if (!sessionSecret) missingVariables.push("CAMPNAI_SESSION_SECRET");
+
     return NextResponse.json(
-      { error: "Team sign-in is not configured on this server." },
+      {
+        error: `Team sign-in is not configured on this server. Missing environment variable(s): ${missingVariables.join(", ")}.`,
+      },
       { status: 500 },
     );
   }
