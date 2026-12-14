@@ -2,6 +2,8 @@
 
 import Papa from "papaparse";
 import Link from "next/link";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
 import {
   useMemo,
@@ -13,7 +15,7 @@ import {
 } from "react";
 import { buildCsvContext, type CsvRow } from "@/lib/csv-context";
 
-type AIProvider = "openai" | "anthropic" | null;
+type AIProvider = "openai" | "anthropic" | "gemini" | null;
 type ChatMessage = {
   role: "user" | "assistant";
   content: string;
@@ -42,6 +44,7 @@ export default function DashboardClient({
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatError, setChatError] = useState("");
+  const [failedQuestion, setFailedQuestion] = useState("");
   const [isSendingChat, setIsSendingChat] = useState(false);
 
   const providerLabel =
@@ -49,7 +52,17 @@ export default function DashboardClient({
       ? "Claude API"
       : aiProvider === "openai"
         ? "OpenAI API"
-        : "AI provider needs setup";
+        : aiProvider === "gemini"
+          ? "Google Gemini API"
+          : "AI provider needs setup";
+  const providerName =
+    aiProvider === "anthropic"
+      ? "Claude"
+      : aiProvider === "openai"
+        ? "OpenAI"
+        : aiProvider === "gemini"
+          ? "Google Gemini"
+          : "your configured AI provider";
 
   const filteredRows = useMemo(() => {
     const search = query.trim().toLocaleLowerCase();
@@ -102,6 +115,7 @@ export default function DashboardClient({
         setQuery("");
         setChatMessages([]);
         setChatError("");
+        setFailedQuestion("");
         setNotice(
           result.errors.length
             ? `Loaded ${nextRows.length} rows with ${result.errors.length} CSV formatting warning(s).`
@@ -150,6 +164,7 @@ export default function DashboardClient({
     setNotice("");
     setChatMessages([]);
     setChatError("");
+    setFailedQuestion("");
     if (fileInput.current) {
       fileInput.current.value = "";
     }
@@ -157,7 +172,7 @@ export default function DashboardClient({
 
   async function askAssistant(question: string) {
     const trimmedQuestion = question.trim();
-    if (!trimmedQuestion || rows.length === 0 || isSendingChat) {
+    if (!trimmedQuestion || isSendingChat) {
       return;
     }
 
@@ -166,7 +181,21 @@ export default function DashboardClient({
     setChatMessages((current) => [...current, userMessage]);
     setChatInput("");
     setChatError("");
+    setFailedQuestion("");
     setIsSendingChat(true);
+
+    function showChatError(message: string) {
+      setChatMessages((current) => {
+        const lastMessage = current.at(-1);
+        return lastMessage?.role === "user" &&
+          lastMessage.content === trimmedQuestion
+          ? current.slice(0, -1)
+          : current;
+      });
+      setChatError(message);
+      setChatInput(trimmedQuestion);
+      setFailedQuestion(trimmedQuestion);
+    }
 
     try {
       const response = await fetch("/api/ai/chat", {
@@ -175,22 +204,30 @@ export default function DashboardClient({
         body: JSON.stringify({
           question: trimmedQuestion,
           history: previousMessages,
-          context: buildCsvContext(headers, rows, trimmedQuestion),
+          context: rows.length
+            ? buildCsvContext(headers, rows, trimmedQuestion)
+            : null,
         }),
       });
-      const result = (await response.json()) as {
-        answer?: string;
-        error?: string;
-      };
+      let result: { answer?: string; error?: string };
+      try {
+        result = (await response.json()) as {
+          answer?: string;
+          error?: string;
+        };
+      } catch {
+        showChatError("The AI service returned an unreadable response. Try again.");
+        return;
+      }
 
       if (!response.ok) {
-        setChatError(result.error ?? "The AI assistant could not answer. Try again.");
+        showChatError(result.error ?? "The AI assistant could not answer. Try again.");
         return;
       }
 
       const answer = result.answer;
       if (!answer) {
-        setChatError("The AI provider returned an empty answer. Try again.");
+        showChatError("The AI provider returned an empty answer. Try again.");
         return;
       }
 
@@ -199,7 +236,7 @@ export default function DashboardClient({
         { role: "assistant", content: answer },
       ]);
     } catch {
-      setChatError("Could not reach the AI assistant. Check your connection and try again.");
+      showChatError("Could not reach the AI assistant. Check your connection and try again.");
     } finally {
       setIsSendingChat(false);
     }
@@ -430,8 +467,8 @@ export default function DashboardClient({
           <section className="workspace-card ai-assistant" aria-labelledby="assistant-title">
             <div className="section-heading assistant-heading">
               <div>
-                <h2 id="assistant-title">Ask your campaign data</h2>
-                <p>Search in plain language and get evidence-based recommendations.</p>
+                <h2 id="assistant-title">Ask CampnAI</h2>
+                <p>Ask anything, or get answers grounded in your campaign data.</p>
               </div>
               <span className={`provider-badge${aiProvider ? " is-configured" : ""}`}>
                 <SparkleIcon />
@@ -441,7 +478,10 @@ export default function DashboardClient({
 
             <p className="ai-disclosure">
               <LockIcon />
-              When you send a message, your question, column summaries, and up to 40 relevant or sample rows are sent to {providerLabel === "AI provider needs setup" ? "the configured AI provider" : providerLabel}. Avoid personal or sensitive data.
+              {rows.length
+                ? `Your question, recent chat, column summaries, and up to 40 relevant or sample rows are sent to ${providerName} when you ask.`
+                : `Your question and recent chat are sent to ${providerName} when you ask. Upload a CSV to include its context.`}{" "}
+              Avoid personal or sensitive data.
             </p>
 
             <div className="chat-messages" role="log" aria-live="polite" aria-label="AI chat">
@@ -450,7 +490,7 @@ export default function DashboardClient({
                   <span className="assistant-avatar"><SparkleIcon /></span>
                   <div>
                     <strong>What would you like to know?</strong>
-                    <p>Ask a question about patterns, comparisons, or campaign performance in your CSV.</p>
+                    <p>Ask a general question or upload a CSV for data-specific answers.</p>
                   </div>
                 </div>
               ) : (
@@ -462,59 +502,105 @@ export default function DashboardClient({
                     <span className="chat-message-label">
                       {message.role === "user" ? "You" : "CampnAI assistant"}
                     </span>
-                    <p>{message.content}</p>
+                    {message.role === "assistant" ? (
+                      <div className="chat-markdown">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {message.content}
+                        </ReactMarkdown>
+                      </div>
+                    ) : (
+                      <p>{message.content}</p>
+                    )}
                   </article>
                 ))
               )}
-              {isSendingChat && (
-                <p className="chat-thinking" role="status">Analyzing your CSV context…</p>
-              )}
+              {isSendingChat && <p className="chat-thinking" role="status">Thinking…</p>}
             </div>
 
             {chatError && (
-              <p className="chat-error" role="alert" aria-live="assertive">
-                {chatError}
-              </p>
+              <div className="chat-error-row">
+                <p className="chat-error" role="alert" aria-live="assertive">
+                  {chatError}
+                </p>
+                {failedQuestion && (
+                  <button
+                    className="chat-retry-button"
+                    type="button"
+                    disabled={isSendingChat}
+                    onClick={() => void askAssistant(failedQuestion)}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
             )}
 
             <div className="chat-suggestions" aria-label="Suggested questions">
-              <button
-                type="button"
-                disabled={!rows.length || isSendingChat}
-                onClick={() => void askAssistant("Summarize the main patterns and useful takeaways in this campaign dataset.")}
-              >
-                Summarize this data
-              </button>
-              <button
-                type="button"
-                disabled={!rows.length || isSendingChat}
-                onClick={() => void askAssistant("Recommend three practical next steps based on the strongest and weakest signals in this campaign dataset.")}
-              >
-                Get AI recommendations
-              </button>
-              <button
-                type="button"
-                disabled={!rows.length || isSendingChat}
-                onClick={() => void askAssistant("Which records or segments appear to perform best, and what evidence supports that?")}
-              >
-                Find top performers
-              </button>
+              {rows.length ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isSendingChat}
+                    onClick={() => void askAssistant("Summarize the main patterns and useful takeaways in this campaign dataset.")}
+                  >
+                    Summarize this data
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSendingChat}
+                    onClick={() => void askAssistant("Recommend three practical next steps based on the strongest and weakest signals in this campaign dataset.")}
+                  >
+                    Get AI recommendations
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSendingChat}
+                    onClick={() => void askAssistant("Which records or segments appear to perform best, and what evidence supports that?")}
+                  >
+                    Find top performers
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={isSendingChat}
+                    onClick={() => void askAssistant("Explain return on ad spend in simple terms.")}
+                  >
+                    Explain a marketing metric
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSendingChat}
+                    onClick={() => void askAssistant("Brainstorm three creative campaign ideas for a new product launch.")}
+                  >
+                    Brainstorm campaign ideas
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSendingChat}
+                    onClick={() => void askAssistant("Help me write a concise campaign brief template.")}
+                  >
+                    Draft a campaign brief
+                  </button>
+                </>
+              )}
             </div>
 
             <form className="chat-form" onSubmit={handleChatSubmit}>
               <textarea
                 value={chatInput}
                 onChange={(event) => setChatInput(event.currentTarget.value)}
-                placeholder={rows.length ? "Ask a question about this CSV…" : "Upload a CSV before chatting"}
-                aria-label="Ask the AI assistant about your CSV"
+                placeholder={rows.length ? "Ask anything about this CSV or another topic…" : "Ask CampnAI anything…"}
+                aria-label="Ask CampnAI"
                 maxLength={1200}
                 rows={2}
-                disabled={!rows.length || isSendingChat}
+                disabled={isSendingChat}
               />
               <button
                 className="chat-send-button"
                 type="submit"
-                disabled={!rows.length || !chatInput.trim() || isSendingChat}
+                disabled={!chatInput.trim() || isSendingChat}
                 aria-label="Send message"
               >
                 {isSendingChat ? "Thinking…" : "Ask"}

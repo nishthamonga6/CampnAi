@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { getAIConfiguration } from "@/lib/ai-config";
 import { getTeamSession } from "@/lib/auth";
 import DashboardClient from "./dashboard-client";
 
@@ -14,8 +15,9 @@ export default async function DashboardPage() {
     redirect("/");
   }
 
-  const provider = process.env.AI_PROVIDER?.trim().toLowerCase();
-  const aiProvider = provider === "openai" || provider === "anthropic" ? provider : null;
+  const aiConfiguration = getAIConfiguration();
+  const aiProvider =
+    aiConfiguration.status === "ready" ? aiConfiguration.provider : null;
 
   return <DashboardClient email={session.email} aiProvider={aiProvider} />;
 }
