@@ -3,14 +3,32 @@
 import Papa from "papaparse";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from "react";
+import { buildCsvContext, type CsvRow } from "@/lib/csv-context";
 
-type CsvRow = Record<string, string>;
+type AIProvider = "openai" | "anthropic" | null;
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_PREVIEW_ROWS = 100;
 
-export default function DashboardClient({ email }: { email: string }) {
+export default function DashboardClient({
+  email,
+  aiProvider,
+}: {
+  email: string;
+  aiProvider: AIProvider;
+}) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState("");
@@ -21,6 +39,17 @@ export default function DashboardClient({ email }: { email: string }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatError, setChatError] = useState("");
+  const [isSendingChat, setIsSendingChat] = useState(false);
+
+  const providerLabel =
+    aiProvider === "anthropic"
+      ? "Claude API"
+      : aiProvider === "openai"
+        ? "OpenAI API"
+        : "AI provider needs setup";
 
   const filteredRows = useMemo(() => {
     const search = query.trim().toLocaleLowerCase();
@@ -71,6 +100,8 @@ export default function DashboardClient({ email }: { email: string }) {
         setRows(nextRows);
         setFileName(file.name);
         setQuery("");
+        setChatMessages([]);
+        setChatError("");
         setNotice(
           result.errors.length
             ? `Loaded ${nextRows.length} rows with ${result.errors.length} CSV formatting warning(s).`
@@ -117,9 +148,66 @@ export default function DashboardClient({ email }: { email: string }) {
     setRows([]);
     setQuery("");
     setNotice("");
+    setChatMessages([]);
+    setChatError("");
     if (fileInput.current) {
       fileInput.current.value = "";
     }
+  }
+
+  async function askAssistant(question: string) {
+    const trimmedQuestion = question.trim();
+    if (!trimmedQuestion || rows.length === 0 || isSendingChat) {
+      return;
+    }
+
+    const previousMessages = chatMessages.slice(-6);
+    const userMessage: ChatMessage = { role: "user", content: trimmedQuestion };
+    setChatMessages((current) => [...current, userMessage]);
+    setChatInput("");
+    setChatError("");
+    setIsSendingChat(true);
+
+    try {
+      const response = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: trimmedQuestion,
+          history: previousMessages,
+          context: buildCsvContext(headers, rows, trimmedQuestion),
+        }),
+      });
+      const result = (await response.json()) as {
+        answer?: string;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        setChatError(result.error ?? "The AI assistant could not answer. Try again.");
+        return;
+      }
+
+      const answer = result.answer;
+      if (!answer) {
+        setChatError("The AI provider returned an empty answer. Try again.");
+        return;
+      }
+
+      setChatMessages((current) => [
+        ...current,
+        { role: "assistant", content: answer },
+      ]);
+    } catch {
+      setChatError("Could not reach the AI assistant. Check your connection and try again.");
+    } finally {
+      setIsSendingChat(false);
+    }
+  }
+
+  function handleChatSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void askAssistant(chatInput);
   }
 
   return (
@@ -166,7 +254,7 @@ export default function DashboardClient({ email }: { email: string }) {
           </div>
           <div className="secure-badge">
             <LockIcon />
-            <span>Private to this browser</span>
+            <span>AI context sent only when you ask</span>
           </div>
         </header>
 
@@ -251,7 +339,7 @@ export default function DashboardClient({ email }: { email: string }) {
             </div>
             <p className="privacy-note">
               <LockIcon />
-              Your file is processed in this browser and is not uploaded to a server.
+              Your full CSV stays in this browser. Chat sends a summary and selected rows to the AI provider.
             </p>
             {notice && (
               <p className="csv-notice" role="status" aria-live="polite">
@@ -338,6 +426,104 @@ export default function DashboardClient({ email }: { email: string }) {
                 <span>Upload a file above, then search across every column.</span>
               </div>
             )}
+          </section>
+          <section className="workspace-card ai-assistant" aria-labelledby="assistant-title">
+            <div className="section-heading assistant-heading">
+              <div>
+                <h2 id="assistant-title">Ask your campaign data</h2>
+                <p>Search in plain language and get evidence-based recommendations.</p>
+              </div>
+              <span className={`provider-badge${aiProvider ? " is-configured" : ""}`}>
+                <SparkleIcon />
+                {providerLabel}
+              </span>
+            </div>
+
+            <p className="ai-disclosure">
+              <LockIcon />
+              When you send a message, your question, column summaries, and up to 40 relevant or sample rows are sent to {providerLabel === "AI provider needs setup" ? "the configured AI provider" : providerLabel}. Avoid personal or sensitive data.
+            </p>
+
+            <div className="chat-messages" role="log" aria-live="polite" aria-label="AI chat">
+              {chatMessages.length === 0 ? (
+                <div className="chat-welcome">
+                  <span className="assistant-avatar"><SparkleIcon /></span>
+                  <div>
+                    <strong>What would you like to know?</strong>
+                    <p>Ask a question about patterns, comparisons, or campaign performance in your CSV.</p>
+                  </div>
+                </div>
+              ) : (
+                chatMessages.map((message, index) => (
+                  <article
+                    className={`chat-message ${message.role === "user" ? "from-user" : "from-assistant"}`}
+                    key={`${message.role}-${index}`}
+                  >
+                    <span className="chat-message-label">
+                      {message.role === "user" ? "You" : "CampnAI assistant"}
+                    </span>
+                    <p>{message.content}</p>
+                  </article>
+                ))
+              )}
+              {isSendingChat && (
+                <p className="chat-thinking" role="status">Analyzing your CSV context…</p>
+              )}
+            </div>
+
+            {chatError && (
+              <p className="chat-error" role="alert" aria-live="assertive">
+                {chatError}
+              </p>
+            )}
+
+            <div className="chat-suggestions" aria-label="Suggested questions">
+              <button
+                type="button"
+                disabled={!rows.length || isSendingChat}
+                onClick={() => void askAssistant("Summarize the main patterns and useful takeaways in this campaign dataset.")}
+              >
+                Summarize this data
+              </button>
+              <button
+                type="button"
+                disabled={!rows.length || isSendingChat}
+                onClick={() => void askAssistant("Recommend three practical next steps based on the strongest and weakest signals in this campaign dataset.")}
+              >
+                Get AI recommendations
+              </button>
+              <button
+                type="button"
+                disabled={!rows.length || isSendingChat}
+                onClick={() => void askAssistant("Which records or segments appear to perform best, and what evidence supports that?")}
+              >
+                Find top performers
+              </button>
+            </div>
+
+            <form className="chat-form" onSubmit={handleChatSubmit}>
+              <textarea
+                value={chatInput}
+                onChange={(event) => setChatInput(event.currentTarget.value)}
+                placeholder={rows.length ? "Ask a question about this CSV…" : "Upload a CSV before chatting"}
+                aria-label="Ask the AI assistant about your CSV"
+                maxLength={1200}
+                rows={2}
+                disabled={!rows.length || isSendingChat}
+              />
+              <button
+                className="chat-send-button"
+                type="submit"
+                disabled={!rows.length || !chatInput.trim() || isSendingChat}
+                aria-label="Send message"
+              >
+                {isSendingChat ? "Thinking…" : "Ask"}
+                {!isSendingChat && <SendIcon />}
+              </button>
+            </form>
+            <p className="ai-cost-note">
+              AI replies use your configured provider API and may incur charges.
+            </p>
           </section>
           <p className="dashboard-footnote">
             CSV data is kept only in this browser session. Refreshing or closing this page clears the data.
@@ -428,6 +614,24 @@ function SignOutIcon() {
   return (
     <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M8 4H4.8c-.7 0-1.3.6-1.3 1.3v9.4c0 .7.6 1.3 1.3 1.3H8m4-2.8 3.2-3.2L12 6.8M7 10h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function SparkleIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="m10 2 1.6 5.2L17 9l-5.4 1.7L10 16l-1.6-5.3L3 9l5.4-1.8L10 2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="m16 13 .7 2.2L19 16l-2.3.8L16 19l-.7-2.2L13 16l2.3-.8L16 13Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="m3 9 14-6-4.3 14-2.5-5.1L3 9Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="m10.2 11.9 3.7-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

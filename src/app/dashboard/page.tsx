@@ -14,5 +14,8 @@ export default async function DashboardPage() {
     redirect("/");
   }
 
-  return <DashboardClient email={session.email} />;
+  const provider = process.env.AI_PROVIDER?.trim().toLowerCase();
+  const aiProvider = provider === "openai" || provider === "anthropic" ? provider : null;
+
+  return <DashboardClient email={session.email} aiProvider={aiProvider} />;
 }

@@ -21,7 +21,11 @@ Open [http://localhost:3000](http://localhost:3000). The dashboard is available 
 
 ## CSV workspace
 
-Upload a `.csv` file up to 10 MB and search across all columns. The file is parsed in the browser and is not sent to the server. Data is held in page memory and clears when the page is refreshed or closed; it is not shared between employees or devices.
+Upload a `.csv` file up to 10 MB and search across all columns. The full file is parsed and kept in the browser. When an employee asks the AI assistant a question, the app sends the prompt, column summaries, and up to 40 relevant/sample rows to the configured AI provider. Avoid uploading personal or sensitive data. The CSV and chat history are not persisted; refreshing clears them.
+
+## AI assistant
+
+Choose `AI_PROVIDER=openai` or `AI_PROVIDER=anthropic`, then set the matching `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. Optional model overrides are `OPENAI_MODEL` and `ANTHROPIC_MODEL`. The API key is used only by the server-side chat route and is never exposed to the browser. AI requests may incur provider charges.
 
 ## Temporary shared access
 
@@ -29,4 +33,4 @@ The configured credentials are shared by all employees and do not provide indivi
 
 ## Vercel deployment
 
-`vercel.json` selects the Next.js framework and `.next` build output, overriding a static `public` output directory. In Vercel Project Settings, use the repository root (`./`) as the Root Directory. Add `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, and `CAMPNAI_SESSION_SECRET` as Vercel Environment Variables for the environments you deploy, then redeploy. Vercel does not load `.env.example`; it is only a template. `.env.local` is intentionally not committed.
+`vercel.json` selects the Next.js framework and `.next` build output, overriding a static `public` output directory. In Vercel Project Settings, use the repository root (`./`) as the Root Directory. Add `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, `CAMPNAI_SESSION_SECRET`, `AI_PROVIDER`, and the selected provider's API key as Vercel Environment Variables for the environments you deploy, then redeploy. Vercel does not load `.env.example`; it is only a template. `.env.local` is intentionally not committed.
