@@ -1,0 +1,18 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { getTeamSession } from "@/lib/auth";
+import DashboardClient from "./dashboard-client";
+
+export const metadata: Metadata = {
+  title: "Dashboard — CampnAI",
+  description: "Upload and search your team's campaign CSV data.",
+};
+
+export default async function DashboardPage() {
+  const session = await getTeamSession();
+  if (!session) {
+    redirect("/");
+  }
+
+  return <DashboardClient email={session.email} />;
+}
