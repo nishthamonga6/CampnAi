@@ -21,11 +21,11 @@ Open [http://localhost:3000](http://localhost:3000). The dashboard is available 
 
 ## CSV workspace
 
-Upload a `.csv` file up to 10 MB and search across all columns. The full file is parsed and kept in the browser. When an employee asks the AI assistant a question, the app sends the prompt, column summaries, and up to 40 relevant/sample rows to the configured AI provider. Avoid uploading personal or sensitive data. The CSV and chat history are not persisted; refreshing clears them.
+Upload a `.csv` file up to 10 MB and search across all columns. The file is parsed and kept in the browser. When an employee asks the AI assistant a question, the app sends the prompt, column summaries, and up to 40 relevant/sample rows to the configured AI provider. Avoid uploading personal or sensitive data. The CSV and chat history are not persisted; refreshing clears them.
 
 ## AI assistant
 
-Google Gemini is the default provider. Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` on the server. OpenAI and Anthropic remain optional alternatives. Optional model overrides are `GEMINI_MODEL` (defaults to `gemini-4-hydrogen`), `OPENAI_MODEL`, and `ANTHROPIC_MODEL`. API keys are used only by the server-side chat route and are never exposed to the browser. AI requests may incur provider charges. The assistant works without a CSV for general questions and uses uploaded CSV context when available.
+Google Gemini is the default provider, using the stable, low-latency `gemini-3.5-flash-lite` model. Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` on the server. OpenAI and Anthropic remain optional alternatives. Optional model overrides are `GEMINI_MODEL`, `OPENAI_MODEL`, and `ANTHROPIC_MODEL`. API keys are used only by the server-side chat route and are never exposed to the browser. AI requests may incur provider charges. The assistant works without a CSV for general questions and uses uploaded CSV context when available.
 
 ## Temporary shared access
 

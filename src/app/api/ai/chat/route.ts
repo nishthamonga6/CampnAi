@@ -249,7 +249,7 @@ export async function POST(request: Request) {
       ? "https://api.openai.com/v1/responses"
       : provider === "anthropic"
         ? "https://api.anthropic.com/v1/messages"
-        : `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL?.trim() || "gemini-4-hydrogen"}:generateContent`;
+        : `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite"}:generateContent`;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
