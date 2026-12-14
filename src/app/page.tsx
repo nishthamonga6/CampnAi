@@ -51,10 +51,10 @@ export default function Home() {
         <Link
           className="brand"
           href="/"
-          aria-label="CampnAI sign-in"
+          aria-label="CampnAi sign-in"
         >
           <BrandMark />
-          <span className="brand-name">CampnAI</span>
+          <span className="brand-name">CampnAi</span>
         </Link>
         <p className="topbar-note">Employee access · Shared team account</p>
       </header>
@@ -67,7 +67,7 @@ export default function Home() {
             Sign in to explore campaign data, upload a CSV, and find the
             information your team needs.
           </p>
-          <div className="proof-card" aria-label="CampnAI campaign highlights">
+          <div className="proof-card" aria-label="CampnAi campaign highlights">
             <p className="proof-label">Campaigns built to move</p>
             <div className="proof-metrics">
               <div className="metric">
@@ -132,7 +132,7 @@ export default function Home() {
             </div>
 
             <div className="form-options">
-              <span className="remember">For CampnAI employees</span>
+              <span className="remember">For CampnAi employees</span>
               <a
                 className="text-link"
                 href="mailto:hello@campnai.com?subject=Team%20account%20access"
@@ -162,7 +162,7 @@ export default function Home() {
       </main>
 
       <footer className="footer">
-        <span>© 2026 CampnAI</span>
+        <span>© 2026 CampnAi</span>
         <nav className="footer-links" aria-label="Footer">
           <a href="mailto:hello@campnai.com">Contact</a>
         </nav>

@@ -1,6 +1,6 @@
-# CampnAI
+# CampnAi
 
-CampnAI's employee workspace: a shared team sign-in and a CSV upload/search dashboard.
+CampnAi's employee workspace: a shared team sign-in and a CSV upload/search dashboard.
 
 ## Run locally
 

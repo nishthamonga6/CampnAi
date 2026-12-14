@@ -253,10 +253,10 @@ export default function DashboardClient({
         <Link
           className="brand dashboard-brand"
           href="/dashboard"
-          aria-label="CampnAI dashboard"
+          aria-label="CampnAi dashboard"
         >
           <BrandMark />
-          <span className="brand-name">CampnAI</span>
+          <span className="brand-name">CampnAi</span>
         </Link>
         <p className="sidebar-label">WORKSPACE</p>
         <a className="sidebar-link active" href="#upload-search" aria-current="page">
@@ -301,7 +301,7 @@ export default function DashboardClient({
               <p className="dashboard-eyebrow">TEAM WORKSPACE</p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
-                Add a CSV and quickly find the CampnAI data you need.
+                Add a CSV and quickly find the CampnAi data you need.
               </p>
             </div>
           </div>
@@ -333,7 +333,7 @@ export default function DashboardClient({
           <section className="workspace-card upload-card" aria-labelledby="upload-title">
             <div className="section-heading">
               <div>
-                <h2 id="upload-title">Your CampnAI data here</h2>
+                <h2 id="upload-title">Your CampnAi data here</h2>
                 <p>Upload a CSV file to make its rows searchable.</p>
               </div>
               {fileName && (
@@ -467,7 +467,7 @@ export default function DashboardClient({
           <section className="workspace-card ai-assistant" aria-labelledby="assistant-title">
             <div className="section-heading assistant-heading">
               <div>
-                <h2 id="assistant-title">Ask CampnAI</h2>
+                <h2 id="assistant-title">Ask CampnAi</h2>
                 <p>Ask anything, or get answers grounded in your campaign data.</p>
               </div>
               <span className={`provider-badge${aiProvider ? " is-configured" : ""}`}>
@@ -500,7 +500,7 @@ export default function DashboardClient({
                     key={`${message.role}-${index}`}
                   >
                     <span className="chat-message-label">
-                      {message.role === "user" ? "You" : "CampnAI assistant"}
+                      {message.role === "user" ? "You" : "CampnAi assistant"}
                     </span>
                     {message.role === "assistant" ? (
                       <div className="chat-markdown">
@@ -591,8 +591,8 @@ export default function DashboardClient({
               <textarea
                 value={chatInput}
                 onChange={(event) => setChatInput(event.currentTarget.value)}
-                placeholder={rows.length ? "Ask anything about this CSV or another topic…" : "Ask CampnAI anything…"}
-                aria-label="Ask CampnAI"
+                placeholder={rows.length ? "Ask anything about this CSV or another topic…" : "Ask CampnAi anything…"}
+                aria-label="Ask CampnAi"
                 maxLength={1200}
                 rows={2}
                 disabled={isSendingChat}

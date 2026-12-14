@@ -5,8 +5,8 @@ import { getTeamSession } from "@/lib/auth";
 import DashboardClient from "./dashboard-client";
 
 export const metadata: Metadata = {
-  title: "Dashboard — CampnAI",
-  description: "Upload and search your team's CampnAI CSV data.",
+  title: "Dashboard — CampnAi",
+  description: "Upload and search your team's CampnAi CSV data.",
 };
 
 export default async function DashboardPage() {
