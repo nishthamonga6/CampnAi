@@ -30,10 +30,10 @@ function safeFileName(name: string) {
   return name.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "campnai";
 }
 
-export async function downloadXlsx(workbook: Workbook) {
+export async function downloadXlsx(workbook: Workbook, fileName = workbook.name) {
   const { exportWorkbookToXlsx } = await import("@/lib/workbook/xlsx-io");
   const buffer = await exportWorkbookToXlsx(workbook, getValueFor(workbook));
-  download(buffer, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", `${safeFileName(workbook.name)}.xlsx`);
+  download(buffer, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", `${safeFileName(fileName)}.xlsx`);
 }
 
 export async function downloadCsv(workbook: Workbook, sheet: Sheet) {

@@ -33,7 +33,7 @@ function borderCss(border: Border | undefined) {
   return `${border.style === "double" ? 3 : width}px ${style} ${border.color}`;
 }
 
-function cellCss(style: CellStyle | undefined, isNumber: boolean, isError: boolean): CSSProperties {
+export function cellCss(style: CellStyle | undefined, isNumber: boolean, isError: boolean): CSSProperties {
   const css: CSSProperties = {};
   if (style?.bold) css.fontWeight = 700;
   if (style?.italic) css.fontStyle = "italic";

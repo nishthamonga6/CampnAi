@@ -2,23 +2,23 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent } from "react";
 import { parseA1, rangeToA1 } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
 import { downloadOriginalFile, uploadOriginalFile } from "@/lib/workbook/store";
-import type { WorkbookFileRecord } from "@/lib/workbook/types";
+import type { Workbook, WorkbookFileRecord } from "@/lib/workbook/types";
 import { AssistantPanel } from "./assistant-panel";
-import { selectionRange, type GridSelection } from "./sheet-grid";
+import { cellCss, selectionRange, type GridSelection } from "./sheet-grid";
 import { useWorkbook } from "./use-workbook";
 import { WorkbookPanel } from "./workbook-panel";
 import { downloadCsv, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
 
 type AIProvider = "openai" | "anthropic" | "gemini" | null;
-type PreviewRow = { key: number; values: string[] };
+type PreviewRow = { key: number; values: string[]; styles: CSSProperties[] };
 
 const START: GridSelection = { anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } };
-const PREVIEW_LIMIT = 100;
+const PREVIEW_LIMIT = 500;
 
 export default function DashboardClient({
   email,
@@ -287,14 +287,16 @@ export default function DashboardClient({
   );
 
   const preview = useMemo(() => {
-    if (!workbook || !sheet) return { headers: [], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
+    if (!workbook || !sheet) return { headers: [], headerStyles: [] as CSSProperties[], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
     const used = usedRange(sheet);
-    if (!used) return { headers: [], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
+    if (!used) return { headers: [], headerStyles: [] as CSSProperties[], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
 
     const view = buildSheetView(workbook, sheet);
     const headerRow = Math.max(0, Math.min(used.r2, detectHeaderRow(sheet) - 1));
     const columns = Array.from({ length: used.c2 - used.c1 + 1 }, (_, index) => used.c1 + index);
-    const headers = columns.map((col) => view.display(headerRow, col).text || `Column ${col + 1}`);
+    const headerDisplays = columns.map((col) => view.display(headerRow, col));
+    const headers = headerDisplays.map((display, index) => display.text || `Column ${columns[index] + 1}`);
+    const headerStyles = headerDisplays.map((display) => cellCss(display.style, display.isNumber, display.isError));
     const dataRowIndexes = new Set<number>();
     for (const address of Object.keys(sheet.cells)) {
       const cell = parseA1(address);
@@ -303,22 +305,76 @@ export default function DashboardClient({
 
     const query = search.trim().toLowerCase();
     const rows: PreviewRow[] = [];
+    let totalRows = 0;
     let matchCount = 0;
     for (const row of [...dataRowIndexes].sort((a, b) => a - b)) {
-      const values = columns.map((col) => view.display(row, col).text);
+      const displays = columns.map((col) => view.display(row, col));
+      const values = displays.map((display) => display.text);
       if (values.every((value) => !value)) continue;
+      totalRows++;
       if (query && !values.some((value) => value.toLowerCase().includes(query))) continue;
       matchCount++;
-      if (rows.length < PREVIEW_LIMIT) rows.push({ key: row, values });
+      if (rows.length < PREVIEW_LIMIT) {
+        rows.push({
+          key: row,
+          values,
+          styles: displays.map((display) => cellCss(display.style, display.isNumber, display.isError)),
+        });
+      }
     }
-    return { headers, rows, totalRows: dataRowIndexes.size, matchCount, columns: columns.length };
+    return { headers, headerStyles, rows, totalRows, matchCount, columns: columns.length };
   }, [workbook, sheet, search]);
 
   const activeUsed = sheet ? usedRange(sheet) : null;
-  const dataRows = sheet && activeUsed
-    ? Math.max(0, activeUsed.r2 + 1 - detectHeaderRow(sheet))
-    : 0;
+  const dataRows = preview.totalRows;
   const activeFile = files.find((file) => file.sheetIds.includes(sheetId ?? ""));
+  const canDownload = !!committed && !book.preview && !aiBusy && !isLoading;
+
+  async function downloadUpdatedExcel() {
+    if (!committed || !canDownload) return;
+    const baseName = activeFile?.name.replace(/\.[^.]+$/, "") ?? committed.name;
+    try {
+      await downloadXlsx(committed, `${baseName}-updated`);
+      setNotice(`Downloaded ${baseName}-updated.xlsx with the current workbook changes and formatting.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "The updated Excel file could not be created.");
+    }
+  }
+
+  async function downloadUpdatedCsv() {
+    if (!committed || !canDownload) return;
+    const currentSheet = findSheet(committed, committed.activeSheetId);
+    if (!currentSheet) return;
+    try {
+      await downloadCsv(committed, currentSheet);
+      setNotice(`Downloaded ${currentSheet.name}.csv with the current sheet values. CSV does not include formatting.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "The updated CSV file could not be created.");
+    }
+  }
+
+  async function downloadFileWorkbook(file: WorkbookFileRecord) {
+    if (!committed || !canDownload) return;
+    const sheetIds = new Set(file.sheetIds);
+    const sheets = committed.sheets.filter((item) => sheetIds.has(item.id));
+    if (!sheets.length) {
+      setNotice(`${file.name} has no sheets in the current workbook. Open the file to restore its saved data, then download it.`);
+      return;
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, "") || file.name;
+    const fileWorkbook: Workbook = {
+      ...committed,
+      name: baseName,
+      sheets,
+      activeSheetId: sheets.some((item) => item.id === committed.activeSheetId) ? committed.activeSheetId : sheets[0].id,
+    };
+    try {
+      await downloadXlsx(fileWorkbook, `${baseName}-updated`);
+      setNotice(`Downloaded ${baseName}-updated.xlsx with its current sheet data, formulas, and formatting.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : `Could not download the updated ${file.name}.`);
+    }
+  }
 
   return (
     <div className="dashboard-shell">
@@ -359,6 +415,16 @@ export default function DashboardClient({
                     >
                       <FileIcon />
                       <span>{file.name}</span>
+                    </button>
+                    <button
+                      className="sidebar-file-download"
+                      type="button"
+                      title={`Download updated ${file.name} as Excel`}
+                      aria-label={`Download updated ${file.name} as Excel`}
+                      disabled={!canDownload || deletingFileId !== null}
+                      onClick={() => void downloadFileWorkbook(file)}
+                    >
+                      <DownloadIcon />
                     </button>
                     <button
                       className="sidebar-file-delete"
@@ -520,27 +586,37 @@ export default function DashboardClient({
                         : "Upload a CSV to start searching"}
                     </p>
                   </div>
-                  <label className="search-box">
-                    <SearchIcon />
-                    <input
-                      type="search"
-                      value={search}
-                      onChange={(event) => setSearch(event.currentTarget.value)}
-                      placeholder="Search all columns…"
-                      aria-label="Search current sheet"
-                      disabled={!preview.headers.length}
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        className="clear-search"
-                        aria-label="Clear search"
-                        onClick={() => setSearch("")}
-                      >
-                        ×
+                  <div className="results-toolbar">
+                    <label className="search-box">
+                      <SearchIcon />
+                      <input
+                        type="search"
+                        value={search}
+                        onChange={(event) => setSearch(event.currentTarget.value)}
+                        placeholder="Search all columns…"
+                        aria-label="Search current sheet"
+                        disabled={!preview.headers.length}
+                      />
+                      {search && (
+                        <button
+                          type="button"
+                          className="clear-search"
+                          aria-label="Clear search"
+                          onClick={() => setSearch("")}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </label>
+                    <div className="results-download-actions">
+                      <button type="button" className="browse-button" onClick={() => void downloadUpdatedExcel()} disabled={!canDownload}>
+                        Download updated Excel
                       </button>
-                    )}
-                  </label>
+                      <button type="button" className="clear-button" onClick={() => void downloadUpdatedCsv()} disabled={!canDownload || !preview.headers.length}>
+                        Download CSV
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 {preview.headers.length ? (
                   <>
@@ -549,14 +625,18 @@ export default function DashboardClient({
                         <thead>
                           <tr>
                             <th className="row-number">#</th>
-                            {preview.headers.map((header, index) => <th key={`${header}-${index}`}>{header}</th>)}
+                            {preview.headers.map((header, index) => <th key={`${header}-${index}`} style={preview.headerStyles[index]}>{header}</th>)}
                           </tr>
                         </thead>
                         <tbody>
                           {preview.rows.map((row) => (
                             <tr key={row.key}>
                               <td className="row-number">{row.key + 1}</td>
-                              {row.values.map((value, index) => <td key={`${row.key}-${index}`} title={value}>{value || "—"}</td>)}
+                              {row.values.map((value, index) => (
+                                <td key={`${row.key}-${index}`} title={value} style={row.styles[index]}>
+                                  {value === "" ? "—" : value}
+                                </td>
+                              ))}
                             </tr>
                           ))}
                         </tbody>
@@ -706,6 +786,14 @@ function TrashIcon() {
   return (
     <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M3.8 5.6h12.4M8 5.6V3.8h4v1.8M5.4 5.6l.7 10.6h7.8l.7-10.6M8.4 8.6v5M11.6 8.6v5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M10 3.5v8.2m0 0 3.1-3.1M10 11.7 6.9 8.6M4 13.2v2.3c0 .8.7 1.5 1.5 1.5h9c.8 0 1.5-.7 1.5-1.5v-2.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

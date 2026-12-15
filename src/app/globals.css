@@ -918,6 +918,35 @@ h1 {
   align-items: center;
 }
 
+.results-toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.results-download-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.results-download-actions .browse-button,
+.results-download-actions .clear-button {
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.results-download-actions button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
 .search-box {
   display: flex;
   width: min(340px, 48%);
@@ -2425,6 +2454,7 @@ h1 {
   flex: 1;
 }
 
+.sidebar-file-download,
 .sidebar-file-delete {
   display: inline-flex;
   width: 28px;
@@ -2440,14 +2470,27 @@ h1 {
   opacity: 0.55;
 }
 
+.sidebar-file-download svg,
 .sidebar-file-delete svg {
   width: 15px;
   height: 15px;
 }
 
 .sidebar-file-row:hover .sidebar-file-delete,
-.sidebar-file-delete:focus-visible {
+.sidebar-file-delete:focus-visible,
+.sidebar-file-row:hover .sidebar-file-download,
+.sidebar-file-download:focus-visible {
   opacity: 1;
+}
+
+.sidebar-file-download:hover {
+  color: #075fd0;
+  background: #e7f0ff;
+}
+
+.sidebar-file-download:disabled {
+  cursor: wait;
+  opacity: 0.3;
 }
 
 .sidebar-file-delete:hover {
