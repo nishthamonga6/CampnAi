@@ -25,7 +25,7 @@ Upload a `.csv` file up to 10 MB and search across all columns. The file is pars
 
 ## AI assistant
 
-Google Gemini is the default provider, using the stable, low-latency `gemini-3.5-flash-lite` model. Set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` on the server. OpenAI and Anthropic remain optional alternatives. Optional model overrides are `GEMINI_MODEL`, `OPENAI_MODEL`, and `ANTHROPIC_MODEL`. API keys are used only by the server-side chat route and are never exposed to the browser. AI requests may incur provider charges. The assistant works without a CSV for general questions and uses uploaded CSV context when available.
+Anthropic Claude is the default provider, using the `claude-opus-5-5` model through the official `@anthropic-ai/sdk`. Set `AI_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` on the server (create the key at platform.claude.com; a claude.ai Pro/Max subscription does not include API access). Google Gemini and OpenAI remain optional alternatives. Optional model overrides are `GEMINI_MODEL`, `OPENAI_MODEL`, and `ANTHROPIC_MODEL`. API keys are used only by the server-side chat route and are never exposed to the browser. AI requests may incur provider charges. The assistant works without a CSV for general questions and uses uploaded CSV context when available.
 
 ## Temporary shared access
 
@@ -33,7 +33,7 @@ The configured credentials are shared by all employees and do not provide indivi
 
 ## Run in production
 
-Deploy on a Node.js host with Node.js 20.9 or later. Set `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, `CAMPNAI_SESSION_SECRET`, `AI_PROVIDER=gemini`, and `GEMINI_API_KEY` in the host's environment. Keep secrets in the host's environment settings; `.env.local` is for local development and should not be committed.
+Deploy on a Node.js host with Node.js 20.9 or later. Set `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, `CAMPNAI_SESSION_SECRET`, `AI_PROVIDER=anthropic`, and `ANTHROPIC_API_KEY` in the host's environment. Keep secrets in the host's environment settings; `.env.local` is for local development and should not be committed.
 
 Build and start the production server with:
 
@@ -45,4 +45,4 @@ npm start
 
 ### Vercel
 
-Use the Next.js framework preset and add `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, `CAMPNAI_SESSION_SECRET`, `AI_PROVIDER=gemini`, and `GEMINI_API_KEY` under the project's Environment Variables for Production (and Preview if needed). Save the variables and redeploy; environment changes do not affect existing deployments. Never use a `NEXT_PUBLIC_` prefix for the Gemini key.
+Use the Next.js framework preset and add `CAMPNAI_TEAM_EMAIL`, `CAMPNAI_TEAM_PASSWORD`, `CAMPNAI_SESSION_SECRET`, `AI_PROVIDER=anthropic`, and `ANTHROPIC_API_KEY` under the project's Environment Variables for Production (and Preview if needed). Save the variables and redeploy; environment changes do not affect existing deployments. Never use a `NEXT_PUBLIC_` prefix for the API key.

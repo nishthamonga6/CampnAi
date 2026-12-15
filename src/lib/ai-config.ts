@@ -10,7 +10,9 @@ export function getAIConfiguration(): AIConfiguration {
   let provider: AIProvider;
 
   if (configuredProvider) {
-    if (configuredProvider === "google") {
+    if (configuredProvider === "claude") {
+      provider = "anthropic";
+    } else if (configuredProvider === "google") {
       provider = "gemini";
     } else if (
       configuredProvider === "openai" ||
@@ -21,10 +23,10 @@ export function getAIConfiguration(): AIConfiguration {
     } else {
       return { status: "invalid-provider" };
     }
-  } else if (process.env.OPENAI_API_KEY?.trim()) {
-    provider = "openai";
   } else if (process.env.ANTHROPIC_API_KEY?.trim()) {
     provider = "anthropic";
+  } else if (process.env.OPENAI_API_KEY?.trim()) {
+    provider = "openai";
   } else if (
     process.env.GEMINI_API_KEY?.trim() ||
     process.env.GOOGLE_API_KEY?.trim()
