@@ -89,7 +89,7 @@ export function AssistantPanel({
   const logRef = useRef<HTMLDivElement>(null);
   const chatLoaded = useRef(false);
   const historySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isClaude = aiProvider === "anthropic";
+  const supportsWorkbookTools = aiProvider === "anthropic" || aiProvider === "gemini";
   const hasData = !!usedRange(sheet);
 
   useEffect(() => {
@@ -225,7 +225,7 @@ export function AssistantPanel({
     };
 
     try {
-      if (!isClaude) {
+      if (!supportsWorkbookTools) {
         const answer = await askLegacy(trimmed, history);
         setEntries((current) => [...current, { role: "assistant", content: answer }]);
         return;
@@ -287,7 +287,7 @@ export function AssistantPanel({
       setEntries((current) => [...current, { role: "assistant", content: result.answer ?? "", changes, status }]);
       setAttachment(null);
     } catch (e) {
-      fail(e instanceof Error && !isClaude ? e.message : "Could not reach the AI assistant. Check your connection and try again.");
+      fail(e instanceof Error && !supportsWorkbookTools ? e.message : "Could not reach the AI assistant. Check your connection and try again.");
     } finally {
       setSending(false);
       onSendingChange(false);
@@ -317,7 +317,7 @@ export function AssistantPanel({
       <div className="section-heading assistant-heading">
         <div>
           <h2 id="assistant-title">Ask CampnAi</h2>
-          <p>{isClaude ? "Ask anything, or tell it what to do with your sheets." : "Ask anything, or get answers grounded in your sheet."}</p>
+          <p>{supportsWorkbookTools ? "Ask anything, or tell it what to do with your sheets." : "Ask anything, or get answers grounded in your sheet."}</p>
         </div>
         <span className={`provider-badge${aiProvider ? " is-configured" : ""}`}>
           {icons.sparkle}
@@ -327,8 +327,8 @@ export function AssistantPanel({
 
       <p className="ai-disclosure">
         {icons.lock}
-        {isClaude
-          ? "When you ask, your request, recent chat, the workbook and any attachment are sent to Claude so it can read and edit your sheets. Conversation history is saved in your shared MongoDB workspace."
+        {supportsWorkbookTools
+          ? `When you ask, your request, recent chat, the workbook and any attachment are sent to ${aiProvider === "gemini" ? "Google Gemini" : "Claude"} so it can read and edit your sheets. Conversation history is saved in your shared MongoDB workspace.`
           : "Your question, recent chat, column summaries and sample rows are sent to the AI provider when you ask."}{" "}
         Avoid personal or sensitive data.
       </p>
@@ -345,7 +345,7 @@ export function AssistantPanel({
             <span className="assistant-avatar">{icons.sparkle}</span>
             <div>
               <strong>What would you like to do?</strong>
-              <p>{isClaude ? "Format, clean, analyze or restructure your sheets, attach a reference file or screenshot to copy its format, or ask any question." : "Ask a general question or about your sheet."}</p>
+              <p>{supportsWorkbookTools ? "Format, clean, analyze or restructure your sheets, attach a reference file or screenshot to copy its format, or ask any question." : "Ask a general question or about your sheet."}</p>
             </div>
           </div>
         ) : (
@@ -417,14 +417,14 @@ export function AssistantPanel({
               void ask(input);
             }
           }}
-          placeholder={isClaude ? `Ask anything, or e.g. "make the headers bold with a blue background" (selected: ${selectionRange})` : "Ask CampnAi anything…"}
+          placeholder={supportsWorkbookTools ? `Ask anything, or e.g. "make the headers bold with a blue background" (selected: ${selectionRange})` : "Ask CampnAi anything…"}
           aria-label="Ask CampnAi"
-          maxLength={isClaude ? 4000 : 1200}
+          maxLength={supportsWorkbookTools ? 4000 : 1200}
           rows={2}
           disabled={sending}
         />
         <div className="chat-form-actions">
-          {isClaude && (
+          {supportsWorkbookTools && (
             <>
               <input
                 ref={fileInput}

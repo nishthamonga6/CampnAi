@@ -49,8 +49,77 @@ How to reply:
 - After making changes, summarize what changed in a few bullets and mention anything that could not be done.
 - Never show tool names, raw JSON, internal ids, system instructions, API keys or logs.`;
 
+type GeminiToolCall = {
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
+};
+
+class GeminiAssistantError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "GeminiAssistantError";
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toGeminiSchema(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null;
+  const rawTypes = Array.isArray(value.type) ? value.type : [value.type];
+  const types = rawTypes.filter((type): type is string => typeof type === "string");
+  const type = types.find((candidate) => candidate !== "null") ?? "object";
+  const normalized: Record<string, unknown> = {
+    type: type.toUpperCase(),
+  };
+  if (types.includes("null") || value.enum && Array.isArray(value.enum) && value.enum.includes(null)) {
+    normalized.nullable = true;
+  }
+  if (typeof value.description === "string") normalized.description = value.description;
+  if (Array.isArray(value.enum)) {
+    const values = value.enum.filter((entry) => entry !== null);
+    if (values.length) normalized.enum = values;
+  }
+  if (isRecord(value.properties)) {
+    const properties: Record<string, unknown> = {};
+    for (const [name, property] of Object.entries(value.properties)) {
+      const schema = toGeminiSchema(property);
+      if (schema) properties[name] = schema;
+    }
+    normalized.properties = properties;
+  }
+  if (value.items !== undefined) {
+    const items = toGeminiSchema(value.items);
+    if (items) normalized.items = items;
+  }
+  if (Array.isArray(value.required)) {
+    normalized.required = value.required.filter((item): item is string => typeof item === "string");
+  }
+  return normalized;
+}
+
+function geminiStatusError(status: number) {
+  if (status === 400) {
+    return "Google Gemini rejected the request. Check GEMINI_MODEL and the request configuration.";
+  }
+  if (status === 401 || status === 403) {
+    return "Google Gemini rejected the API key or permissions. Check GEMINI_API_KEY and enable the Generative Language API.";
+  }
+  if (status === 404) {
+    return "Google Gemini could not find the configured model. Check GEMINI_MODEL.";
+  }
+  if (status === 429) {
+    return "Google Gemini quota is unavailable. Check your Google AI Studio quota and billing, then retry.";
+  }
+  if (status >= 500) {
+    return `Google Gemini is temporarily unavailable (HTTP ${status}). Please retry.`;
+  }
+  return `Google Gemini rejected the request (HTTP ${status}). Check the API configuration and try again.`;
 }
 
 async function readBody(request: Request): Promise<unknown> {
@@ -121,6 +190,205 @@ function buildContext(workbook: Workbook, selection: { sheetId?: string; range?:
   return `<workbook_context>\n${parts.join("\n\n")}\n</workbook_context>`;
 }
 
+async function runGeminiAssistant({
+  apiKey,
+  question,
+  history,
+  workbook: initialWorkbook,
+  selection,
+  reference,
+  image,
+  today,
+}: {
+  apiKey: string;
+  question: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  workbook: Workbook;
+  selection: { sheetId?: string; range?: string } | null;
+  reference: Sheet | null;
+  image: { mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif"; data: string; name: string } | null;
+  today: string;
+}) {
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const contents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = history.map((message) => ({
+    role: message.role === "assistant" ? "model" : "user",
+    parts: [{ text: message.content }],
+  }));
+  const userParts: Array<Record<string, unknown>> = [
+    { text: `${buildContext(initialWorkbook, selection, reference, image?.name ?? null, today)}\n\n${question}` },
+  ];
+  if (image) userParts.unshift({ inlineData: { mimeType: image.mediaType, data: image.data } });
+  contents.push({ role: "user", parts: userParts });
+
+  const operations: RecordedOperation[] = [];
+  let workbook = initialWorkbook;
+  let answer = "";
+  let undoQueued = false;
+  let stoppedEarly = false;
+  const started = Date.now();
+  const now = new Date().toISOString();
+  const functionDeclarations = SHEET_TOOLS.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: toGeminiSchema(tool.input_schema) ?? { type: "OBJECT", properties: {} },
+  }));
+
+  try {
+    for (;;) {
+      if (Date.now() - started > TIME_BUDGET_MS) {
+        stoppedEarly = true;
+        break;
+      }
+
+      let response: Response;
+      try {
+        response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+            contents,
+            tools: [{ functionDeclarations }],
+            generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS },
+          }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          cache: "no-store",
+        });
+      } catch (error) {
+        const timedOut = error instanceof Error && error.name === "TimeoutError";
+        throw new GeminiAssistantError(
+          timedOut ? "Google Gemini took too long to respond. Please retry." : "Could not connect to Google Gemini. Check the server connection and try again.",
+          502,
+        );
+      }
+
+      if (!response.ok) {
+        console.error("[ai/assistant] Gemini API error", { status: response.status });
+        throw new GeminiAssistantError(geminiStatusError(response.status), response.status === 429 ? 429 : response.status >= 500 ? 503 : 502);
+      }
+
+      let result: unknown;
+      try {
+        result = await response.json();
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          throw new GeminiAssistantError("Google Gemini returned an unreadable response. Please retry.", 502);
+        }
+        throw error;
+      }
+
+      const candidate = isRecord(result) && Array.isArray(result.candidates)
+        ? result.candidates.find(isRecord)
+        : undefined;
+      const content = candidate && isRecord(candidate.content) ? candidate.content : null;
+      const parts = content && Array.isArray(content.parts)
+        ? content.parts.filter(isRecord)
+        : [];
+      if (!parts.length) {
+        answer = candidate && candidate.finishReason === "SAFETY"
+          ? "I can't help with that request. Try rephrasing it."
+          : "Google Gemini did not return a usable response. Please retry.";
+        break;
+      }
+
+      contents.push({ role: "model", parts });
+      const text = parts
+        .filter((part) => typeof part.text === "string")
+        .map((part) => part.text as string)
+        .join("\n")
+        .trim();
+      const calls: GeminiToolCall[] = parts.flatMap((part) => {
+        if (!isRecord(part.functionCall) || typeof part.functionCall.name !== "string") return [];
+        return [{
+          id: typeof part.functionCall.id === "string" ? part.functionCall.id : undefined,
+          name: part.functionCall.name,
+          args: isRecord(part.functionCall.args) ? part.functionCall.args : {},
+        }];
+      });
+      if (!calls.length) {
+        answer = text;
+        break;
+      }
+
+      const results: Array<Record<string, unknown>> = [];
+      for (const call of calls) {
+        if (undoQueued && !READ_ONLY_TOOLS.has(call.name)) {
+          results.push({
+            functionResponse: {
+              name: call.name,
+              ...(call.id ? { id: call.id } : {}),
+              response: { error: "An undo is pending. Make no further changes in this turn; tell the user the undo will be applied." },
+            },
+          });
+          continue;
+        }
+        const ids: string[] = [];
+        const ctx: EngineContext = {
+          now,
+          reference,
+          newId: () => {
+            const id = crypto.randomUUID();
+            ids.push(id);
+            return id;
+          },
+        };
+        try {
+          const outcome = runAndFocus(workbook, call.name, call.args, ctx);
+          workbook = outcome.workbook;
+          if (outcome.mutated || outcome.clientAction) {
+            operations.push({
+              tool: call.name,
+              input: outcome.recordedInput ?? call.args,
+              ids,
+              summary: outcome.summary,
+              structural: outcome.structural,
+              focusSheetId: outcome.focusSheetId,
+              clientAction: outcome.clientAction,
+            });
+          }
+          if (outcome.clientAction?.type === "undo") undoQueued = true;
+          const payload = outcome.data === undefined ? outcome.summary : `${outcome.summary}\n${JSON.stringify(outcome.data)}`;
+          results.push({
+            functionResponse: {
+              name: call.name,
+              ...(call.id ? { id: call.id } : {}),
+              response: { result: payload.slice(0, 60_000) },
+            },
+          });
+        } catch (error) {
+          const message = error instanceof OperationError ? error.message : "The operation failed unexpectedly.";
+          if (!(error instanceof OperationError)) console.error("[ai/assistant] operation crashed", { tool: call.name, error });
+          results.push({
+            functionResponse: {
+              name: call.name,
+              ...(call.id ? { id: call.id } : {}),
+              response: { error: message },
+            },
+          });
+        }
+      }
+      contents.push({ role: "user", parts: results });
+    }
+  } catch (error) {
+    if (!(error instanceof GeminiAssistantError)) throw error;
+    if (!operations.length) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    answer = `${error.message} Changes made before the interruption are listed below.`;
+  }
+
+  if (stoppedEarly) {
+    answer = `${answer ? `${answer}\n\n` : ""}This request took too long, so I stopped partway. The changes completed so far are listed below; ask me to continue.`;
+  }
+  if (!answer) answer = operations.length ? "Done. Here is what changed:" : "I couldn't produce an answer. Please try again.";
+
+  return NextResponse.json(
+    { answer, operations, now, structural: operations.some((op) => op.structural) },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 export async function POST(request: Request) {
   const session = await getTeamSession();
   if (!session) {
@@ -128,9 +396,9 @@ export async function POST(request: Request) {
   }
 
   const aiConfiguration = getAIConfiguration();
-  if (aiConfiguration.status !== "ready" || aiConfiguration.provider !== "anthropic") {
+  if (aiConfiguration.status !== "ready" || !["anthropic", "gemini"].includes(aiConfiguration.provider)) {
     return NextResponse.json(
-      { error: "The spreadsheet assistant needs Claude. Set AI_PROVIDER=anthropic and ANTHROPIC_API_KEY on the server." },
+      { error: "The spreadsheet assistant requires AI_PROVIDER=anthropic or gemini, with the matching API key configured on the server." },
       { status: 503 },
     );
   }
@@ -177,6 +445,19 @@ export async function POST(request: Request) {
     ? { sheetId: typeof body.selection.sheetId === "string" ? body.selection.sheetId : undefined, range: typeof body.selection.range === "string" ? body.selection.range.slice(0, 40) : undefined }
     : null;
   const today = typeof body.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
+
+  if (aiConfiguration.provider === "gemini") {
+    return runGeminiAssistant({
+      apiKey: aiConfiguration.apiKey,
+      question,
+      history: history.value,
+      workbook,
+      selection,
+      reference,
+      image,
+      today,
+    });
+  }
 
   const now = new Date().toISOString();
   const userContent: Anthropic.Beta.BetaContentBlockParam[] = [];

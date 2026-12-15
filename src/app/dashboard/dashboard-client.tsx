@@ -345,7 +345,10 @@ export default function DashboardClient({
           </div>
           <div className="secure-badge">
             <LockIcon />
-            <span>AI automator powered by {aiProvider === "anthropic" ? "Claude" : "your configured AI provider"}</span>
+            <span>
+              AI automator powered by{" "}
+              {aiProvider === "gemini" ? "Google Gemini" : aiProvider === "anthropic" ? "Claude" : aiProvider === "openai" ? "OpenAI" : "your configured AI provider"}
+            </span>
           </div>
         </header>
 
