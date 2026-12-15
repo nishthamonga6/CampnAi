@@ -55,6 +55,7 @@ export function WorkbookPanel({
   discardPreview,
   setActiveSheet,
   addSheets,
+  onImportedFile,
   notify,
 }: {
   workbook: Workbook;
@@ -72,7 +73,8 @@ export function WorkbookPanel({
   confirmPreview: () => void;
   discardPreview: () => void;
   setActiveSheet: (id: string) => void;
-  addSheets: (sheets: Sheet[]) => string[];
+  addSheets: (sheets: Sheet[]) => { notes: string[]; workbook: Workbook | null };
+  onImportedFile: (file: File, sheets: Sheet[], workbook: Workbook, notes: string[]) => Promise<void>;
   notify: (message: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -177,8 +179,9 @@ export function WorkbookPanel({
     setBusy("Importing…");
     try {
       const sheets = await readSpreadsheetFile(file);
-      const notes = addSheets(sheets);
-      notify([`Imported ${sheets.length === 1 ? `"${sheets[0].name}"` : `${sheets.length} sheets`} from ${file.name}.`, ...notes].join(" "));
+      const result = addSheets(sheets);
+      if (!result.workbook) throw new Error("The workbook is still loading.");
+      await onImportedFile(file, sheets, result.workbook, result.notes);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not read this file.");
     } finally {

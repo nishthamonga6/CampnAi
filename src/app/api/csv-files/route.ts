@@ -1,0 +1,124 @@
+import { NextResponse } from "next/server";
+import { getTeamSession } from "@/lib/auth";
+import {
+  getMongoDb,
+  MongoConfigurationError,
+  teamWorkspaceId,
+  type TeamWorkspaceDocument,
+} from "@/lib/mongodb";
+import type { WorkbookFileRecord } from "@/lib/workbook/types";
+
+export const runtime = "nodejs";
+
+const WORKSPACE_COLLECTION = "workspaces";
+const MAX_FILES = 200;
+const MAX_FILE_SIZE = 50_000_000;
+
+function isFileRecord(value: unknown): value is WorkbookFileRecord {
+  if (!value || typeof value !== "object") return false;
+  const file = value as Partial<WorkbookFileRecord>;
+  return (
+    typeof file.id === "string" &&
+    /^[a-zA-Z0-9-]{1,80}$/.test(file.id) &&
+    typeof file.name === "string" &&
+    file.name.trim().length > 0 &&
+    file.name.length <= 255 &&
+    (file.kind === "csv" || file.kind === "xlsx" || file.kind === "xlsm") &&
+    Number.isInteger(file.sizeBytes) &&
+    file.sizeBytes! > 0 &&
+    file.sizeBytes! <= MAX_FILE_SIZE &&
+    Array.isArray(file.sheetIds) &&
+    file.sheetIds.length > 0 &&
+    file.sheetIds.length <= 50 &&
+    file.sheetIds.every((id) => typeof id === "string" && id.length <= 80)
+  );
+}
+
+function databaseErrorResponse(error: unknown, action: "load" | "save") {
+  if (error instanceof MongoConfigurationError) {
+    return NextResponse.json({ error: error.message }, { status: 503 });
+  }
+  console.error(`[api/csv-files] MongoDB ${action} failed`, {
+    name: error instanceof Error ? error.name : "UnknownError",
+  });
+  return NextResponse.json(
+    { error: `Could not ${action} the shared CSV file list. Check the MongoDB server configuration.` },
+    { status: 503 },
+  );
+}
+
+export async function GET() {
+  const session = await getTeamSession();
+  if (!session) {
+    return NextResponse.json({ error: "Sign in to load shared CSV files." }, { status: 401 });
+  }
+
+  try {
+    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
+    const workspace = await collection.findOne(
+      { _id: teamWorkspaceId(session.email) },
+      { projection: { files: 1 } },
+    );
+    const files = [...(workspace?.files ?? [])].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+    return NextResponse.json({ files }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return databaseErrorResponse(error, "load");
+  }
+}
+
+export async function POST(request: Request) {
+  const session = await getTeamSession();
+  if (!session) {
+    return NextResponse.json({ error: "Sign in to save shared CSV files." }, { status: 401 });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "The CSV file record is not valid JSON." }, { status: 400 });
+  }
+  const fileValue = body && typeof body === "object" ? (body as { file?: unknown }).file : undefined;
+  if (!isFileRecord(fileValue)) {
+    return NextResponse.json({ error: "The CSV file record is invalid." }, { status: 400 });
+  }
+
+  const file: WorkbookFileRecord = {
+    ...fileValue,
+    name: fileValue.name.trim(),
+    sheetIds: [...new Set(fileValue.sheetIds)],
+    uploadedAt: new Date().toISOString(),
+    contentStored: false,
+  };
+  const workspaceId = teamWorkspaceId(session.email);
+
+  try {
+    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
+    const workspace = await collection.findOne(
+      { _id: workspaceId },
+      { projection: { workbookGzip: 1, files: 1 } },
+    );
+    if (!workspace?.workbookGzip) {
+      return NextResponse.json(
+        { error: "Save the imported sheet to MongoDB before adding it to All CSV Files." },
+        { status: 409 },
+      );
+    }
+
+    const existing = workspace.files ?? [];
+    if (existing.some((item) => item.id === file.id)) {
+      return new NextResponse(null, { status: 204 });
+    }
+    if (existing.length >= MAX_FILES) {
+      return NextResponse.json({ error: "The shared CSV file list is full." }, { status: 409 });
+    }
+
+    await collection.updateOne(
+      { _id: workspaceId },
+      { $addToSet: { files: file }, $set: { updatedAt: new Date() } },
+    );
+    return new NextResponse(null, { status: 204 });
+  } catch (error) {
+    return databaseErrorResponse(error, "save");
+  }
+}

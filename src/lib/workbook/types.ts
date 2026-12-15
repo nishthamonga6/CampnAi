@@ -201,6 +201,16 @@ export type Workbook = {
   updatedAt: string;
 };
 
+export type WorkbookFileRecord = {
+  id: string;
+  name: string;
+  kind: "csv" | "xlsx" | "xlsm";
+  sizeBytes: number;
+  sheetIds: string[];
+  uploadedAt: string;
+  contentStored?: boolean;
+};
+
 export const DEFAULT_COL_WIDTH = 110;
 export const DEFAULT_ROW_HEIGHT = 26;
 export const MIN_ROWS = 50;

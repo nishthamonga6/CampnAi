@@ -2,9 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState, type ChangeEvent, type DragEvent } from "react";
-import { rangeToA1 } from "@/lib/workbook/address";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { parseA1, rangeToA1 } from "@/lib/workbook/address";
+import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
+import { uploadOriginalFile } from "@/lib/workbook/store";
+import type { WorkbookFileRecord } from "@/lib/workbook/types";
 import { AssistantPanel } from "./assistant-panel";
 import { selectionRange, type GridSelection } from "./sheet-grid";
 import { useWorkbook } from "./use-workbook";
@@ -12,8 +15,10 @@ import { WorkbookPanel } from "./workbook-panel";
 import { downloadCsv, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
 
 type AIProvider = "openai" | "anthropic" | "gemini" | null;
+type PreviewRow = { key: number; values: string[] };
 
 const START: GridSelection = { anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } };
+const PREVIEW_LIMIT = 100;
 
 export default function DashboardClient({
   email,
@@ -25,8 +30,14 @@ export default function DashboardClient({
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
   const book = useWorkbook(email.toLowerCase());
-  const [selectionState, setSelectionState] = useState<{ sheetId: string | undefined; value: GridSelection }>({ sheetId: undefined, value: START });
+  const [selectionState, setSelectionState] = useState<{ sheetId: string | undefined; value: GridSelection }>({
+    sheetId: undefined,
+    value: START,
+  });
+  const [files, setFiles] = useState<WorkbookFileRecord[]>([]);
+  const [search, setSearch] = useState("");
   const [notice, setNotice] = useState("");
+  const [fileError, setFileError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -35,23 +46,135 @@ export default function DashboardClient({
   const workbook = book.workbook;
   const sheet = book.activeSheet;
   const sheetId = sheet?.id;
-
-  // Selection belongs to one sheet; switching sheets starts at A1.
   const selection = selectionState.sheetId === sheetId ? selectionState.value : START;
-  const setSelection = useCallback((value: GridSelection) => setSelectionState({ sheetId, value }), [sheetId]);
-  const shownNotice = notice || book.saveError;
+  const setSelection = useCallback(
+    (value: GridSelection) => setSelectionState({ sheetId, value }),
+    [sheetId],
+  );
+  const shownNotice = notice || book.loadError || book.saveError || fileError;
+
+  useEffect(() => {
+    let cancelled = false;
+    book.store
+      .listFiles()
+      .then((storedFiles) => {
+        if (!cancelled) {
+          setFiles(storedFiles);
+          setFileError("");
+        }
+      })
+      .catch(async (error: unknown) => {
+        if (!cancelled) {
+          const remoteError = error instanceof Error ? error.message : "The shared CSV file list could not be loaded.";
+          try {
+            const localFiles = await book.store.listLocalFiles();
+            if (cancelled) return;
+            setFiles(localFiles);
+            setFileError(`${remoteError} Showing browser file records only.`);
+          } catch (localError) {
+            setFileError(
+              `${remoteError} ${
+                localError instanceof Error ? localError.message : "The browser file backup could not be loaded."
+              }`,
+            );
+          }
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [book.store]);
+
+  async function registerImportedFile(
+    file: File,
+    sheets: Awaited<ReturnType<typeof readSpreadsheetFile>>,
+    updatedWorkbook: NonNullable<typeof workbook>,
+    notes: string[],
+  ) {
+    const record: WorkbookFileRecord = {
+      id: crypto.randomUUID(),
+      name: file.name,
+      kind: file.name.toLowerCase().endsWith(".xlsm")
+        ? "xlsm"
+        : file.name.toLowerCase().endsWith(".xlsx")
+          ? "xlsx"
+          : "csv",
+      sizeBytes: file.size,
+      sheetIds: sheets.map((importedSheet) => importedSheet.id),
+      uploadedAt: new Date().toISOString(),
+    };
+    let workbookSyncError = "";
+    try {
+      await book.store.save(updatedWorkbook);
+    } catch (error) {
+      workbookSyncError = error instanceof Error ? error.message : "MongoDB could not save the workbook.";
+    }
+
+    if (workbookSyncError) {
+      let fileSyncError = "";
+      try {
+        await book.store.addFile(record);
+      } catch (error) {
+        fileSyncError = error instanceof Error ? error.message : "MongoDB could not save the file listing.";
+      }
+      try {
+        setFiles(await book.store.listLocalFiles());
+      } catch (error) {
+        setFileError(error instanceof Error ? error.message : "The local file list could not be loaded.");
+      }
+      setNotice(
+        `Imported ${file.name} into this browser only. ${workbookSyncError} ${
+          fileSyncError ? `The original file has not been synced: ${fileSyncError}` : ""
+        }`,
+      );
+      return;
+    }
+
+    try {
+      await book.store.addFile(record);
+    } catch (error) {
+      try {
+        setFiles(await book.store.listLocalFiles());
+      } catch (localError) {
+        setFileError(localError instanceof Error ? localError.message : "The local file list could not be loaded.");
+      }
+      setNotice(
+        `The sheet data was saved, but ${file.name} could not be added to All CSV Files: ${
+          error instanceof Error ? error.message : "MongoDB could not save the file record."
+        }`,
+      );
+      return;
+    }
+    setFiles((current) => [record, ...current.filter((item) => item.id !== record.id)].slice(0, 200));
+    setFileError("");
+    try {
+      await uploadOriginalFile(file, record.id);
+      setFiles((current) => current.map((item) => item.id === record.id ? { ...item, contentStored: true } : item));
+      setNotice(`Saved ${file.name}, its original file contents, and its sheet data to the shared workspace.${notes.length ? ` ${notes.join(" ")}` : ""}`);
+    } catch (error) {
+      setNotice(
+        `The sheet data and file listing were saved, but the original contents of ${file.name} could not be fully saved: ${
+          error instanceof Error ? error.message : "MongoDB did not confirm the upload."
+        }`,
+      );
+    }
+  }
 
   async function importFile(file: File | undefined) {
     if (!file) return;
+    if (book.preview || aiBusy) {
+      setNotice("Finish the current AI change first.");
+      return;
+    }
     setNotice("");
     setIsLoading(true);
     try {
       const sheets = await readSpreadsheetFile(file);
-      const notes = book.addSheets(sheets);
-      const rows = sheets.reduce((sum, s) => sum + Math.max(0, (usedRange(s)?.r2 ?? 0)), 0);
-      setNotice([`Loaded ${rows.toLocaleString()} rows from ${file.name}${sheets.length > 1 ? ` into ${sheets.length} sheets` : ""}.`, ...notes].join(" "));
+      const result = book.addSheets(sheets);
+      if (!result.workbook) throw new Error("The workbook is still loading.");
+      await registerImportedFile(file, sheets, result.workbook, result.notes);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not read this file.");
+      setNotice(error instanceof Error ? error.message : "Could not read or save this file.");
     } finally {
       setIsLoading(false);
     }
@@ -70,6 +193,20 @@ export default function DashboardClient({
       return;
     }
     void importFile(event.dataTransfer.files[0]);
+  }
+
+  function selectFile(file: WorkbookFileRecord) {
+    if (book.preview || aiBusy) {
+      setNotice("Finish the current AI change before switching files.");
+      return;
+    }
+    const target = file.sheetIds.find((id) => workbook?.sheets.some((item) => item.id === id));
+    if (!target) {
+      setNotice(`${file.name} is listed, but its sheet is missing from the shared workbook.`);
+      return;
+    }
+    book.setActiveSheet(target);
+    setNotice("");
   }
 
   async function signOut() {
@@ -101,9 +238,39 @@ export default function DashboardClient({
     [committed],
   );
 
-  const used = sheet ? usedRange(sheet) : null;
-  const dataRows = sheet && used ? Math.max(0, used.r2 + 1 - detectHeaderRow(sheet)) : 0;
-  const columns = used ? used.c2 + 1 : 0;
+  const preview = useMemo(() => {
+    if (!workbook || !sheet) return { headers: [], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
+    const used = usedRange(sheet);
+    if (!used) return { headers: [], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
+
+    const view = buildSheetView(workbook, sheet);
+    const headerRow = Math.max(0, Math.min(used.r2, detectHeaderRow(sheet) - 1));
+    const columns = Array.from({ length: used.c2 - used.c1 + 1 }, (_, index) => used.c1 + index);
+    const headers = columns.map((col) => view.display(headerRow, col).text || `Column ${col + 1}`);
+    const dataRowIndexes = new Set<number>();
+    for (const address of Object.keys(sheet.cells)) {
+      const cell = parseA1(address);
+      if (cell && cell.row > headerRow && cell.row <= used.r2) dataRowIndexes.add(cell.row);
+    }
+
+    const query = search.trim().toLowerCase();
+    const rows: PreviewRow[] = [];
+    let matchCount = 0;
+    for (const row of [...dataRowIndexes].sort((a, b) => a - b)) {
+      const values = columns.map((col) => view.display(row, col).text);
+      if (values.every((value) => !value)) continue;
+      if (query && !values.some((value) => value.toLowerCase().includes(query))) continue;
+      matchCount++;
+      if (rows.length < PREVIEW_LIMIT) rows.push({ key: row, values });
+    }
+    return { headers, rows, totalRows: dataRowIndexes.size, matchCount, columns: columns.length };
+  }, [workbook, sheet, search]);
+
+  const activeUsed = sheet ? usedRange(sheet) : null;
+  const dataRows = sheet && activeUsed
+    ? Math.max(0, activeUsed.r2 + 1 - detectHeaderRow(sheet))
+    : 0;
+  const activeFile = files.find((file) => file.sheetIds.includes(sheetId ?? ""));
 
   return (
     <div className="dashboard-shell">
@@ -113,15 +280,41 @@ export default function DashboardClient({
           <span className="brand-name">CampnAi</span>
         </Link>
         <p className="sidebar-label">WORKSPACE</p>
-        <a className="sidebar-link active" href="#workbook-title" aria-current="page">
+        <a className="sidebar-link active" href="#upload-title" aria-current="page">
           <GridIcon />
-          <span>Sheets &amp; AI</span>
+          <span>Upload &amp; Search</span>
         </a>
+        <section className="sidebar-files" aria-labelledby="csv-files-heading">
+          <div className="sidebar-files-heading">
+            <h2 id="csv-files-heading">All CSV Files</h2>
+            <span>{files.length}</span>
+          </div>
+          <div className="sidebar-file-list">
+            {files.length ? (
+              files.map((file) => (
+                <button
+                  className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
+                  key={file.id}
+                  type="button"
+                  title={file.name}
+                  onClick={() => selectFile(file)}
+                >
+                  <FileIcon />
+                  <span>{file.name}</span>
+                </button>
+              ))
+            ) : (
+              <p className="sidebar-files-empty">Uploaded files will appear here.</p>
+            )}
+          </div>
+          <button type="button" className="sidebar-upload-button" onClick={() => fileInput.current?.click()}>
+            <UploadIcon />
+            Upload a file
+          </button>
+        </section>
         <div className="sidebar-bottom">
           <div className="user-chip">
-            <span className="user-avatar" aria-hidden="true">
-              {email.charAt(0).toUpperCase()}
-            </span>
+            <span className="user-avatar" aria-hidden="true">{email.charAt(0).toUpperCase()}</span>
             <span className="user-email">{email}</span>
           </div>
           <button className="signout-button" type="button" onClick={signOut} disabled={isSigningOut}>
@@ -136,30 +329,31 @@ export default function DashboardClient({
           <div className="breadcrumbs">
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <strong>Sheets &amp; AI</strong>
+            <strong>Upload &amp; Search</strong>
           </div>
           <div className="secure-badge">
             <LockIcon />
-            <span>AI context sent only when you ask</span>
+            <span>AI automator powered by {aiProvider === "anthropic" ? "Claude" : "your configured AI provider"}</span>
           </div>
         </header>
 
-        <section className="dashboard-content wide">
+        <section className="dashboard-content">
           <div className="dashboard-heading">
             <div>
               <p className="dashboard-eyebrow">TEAM WORKSPACE</p>
-              <h1>Sheets &amp; AI assistant</h1>
+              <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
-                Upload, edit and format your CampnAi data, or just tell the assistant what you need.
+                Add a CSV and quickly find the CampnAi data you need.
               </p>
             </div>
+            <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>
           </div>
 
-          <div className="stats-grid" aria-label="Sheet summary">
+          <div className="stats-grid" aria-label="CSV summary">
             <div className="stat-card">
               <span className="stat-icon blue-icon"><RowsIcon /></span>
               <div>
-                <span className="stat-label">Data rows</span>
+                <span className="stat-label">Total rows</span>
                 <strong>{dataRows.toLocaleString()}</strong>
               </div>
             </div>
@@ -167,23 +361,29 @@ export default function DashboardClient({
               <span className="stat-icon purple-icon"><ColumnsIcon /></span>
               <div>
                 <span className="stat-label">Columns</span>
-                <strong>{columns.toLocaleString()}</strong>
+                <strong>{preview.columns.toLocaleString()}</strong>
               </div>
             </div>
             <div className="stat-card file-stat">
               <span className="stat-icon green-icon"><FileIcon /></span>
               <div className="file-stat-copy">
-                <span className="stat-label">Sheets</span>
-                <strong title={workbook?.sheets.map((s) => s.name).join(", ")}>
-                  {workbook ? `${workbook.sheets.length} · ${sheet?.name ?? ""}` : "Loading…"}
+                <span className="stat-label">Current file</span>
+                <strong title={activeFile?.name ?? sheet?.name ?? ""}>
+                  {activeFile?.name ?? (activeUsed ? sheet?.name : "No file uploaded")}
                 </strong>
               </div>
             </div>
           </div>
 
-          <section className="workspace-card upload-card compact" aria-labelledby="upload-title">
+          <section className="workspace-card upload-card" aria-labelledby="upload-title">
+            <div className="section-heading">
+              <div>
+                <h2 id="upload-title">Your CampnAi data here</h2>
+                <p>Upload a CSV file to make its rows searchable.</p>
+              </div>
+            </div>
             <div
-              className={`drop-zone slim${isDragging ? " is-dragging" : ""}`}
+              className={`drop-zone${isDragging ? " is-dragging" : ""}`}
               onDragEnter={(event) => {
                 event.preventDefault();
                 setIsDragging(true);
@@ -203,14 +403,18 @@ export default function DashboardClient({
                 onChange={handleFileChange}
               />
               <span className="upload-icon"><UploadIcon /></span>
-              <div className="drop-copy">
-                <p className="drop-title" id="upload-title">
-                  {isLoading ? "Reading your file…" : "Drop a CSV or Excel file to add it as a sheet"}
-                </p>
-                <p className="drop-hint">Up to 10 MB · Excel files keep their formatting</p>
-              </div>
-              <label className="browse-button" htmlFor="csv-file">Choose file</label>
+              <p className="drop-title">
+                {isLoading ? "Reading your file…" : "Drop your CSV or Excel file here"}
+              </p>
+              <p className="drop-hint">or choose a file from your computer · Up to 10 MB</p>
+              <label className="browse-button" htmlFor="csv-file">
+                {activeFile ? "Choose another file" : "Choose CSV file"}
+              </label>
             </div>
+            <p className="privacy-note">
+              <LockIcon />
+              With MongoDB configured, your file and sheet data are shared with the team. Claude receives workbook context only when you ask.
+            </p>
           </section>
 
           {shownNotice && (
@@ -221,7 +425,9 @@ export default function DashboardClient({
                 aria-label="Dismiss message"
                 onClick={() => {
                   setNotice("");
+                  setFileError("");
                   book.clearSaveError();
+                  book.clearLoadError();
                 }}
               >
                 ×
@@ -230,42 +436,131 @@ export default function DashboardClient({
           )}
 
           {workbook && sheet ? (
-            <div className="workspace-split">
-              <WorkbookPanel
-                workbook={workbook}
-                sheet={sheet}
-                preview={book.preview}
-                saveState={book.saveState}
-                locked={aiBusy}
-                canUndo={book.canUndo}
-                canRedo={book.canRedo}
-                selection={selection}
-                onSelectionChange={setSelection}
-                apply={book.apply}
-                undo={book.undo}
-                redo={book.redo}
-                confirmPreview={book.confirmPreview}
-                discardPreview={book.discardPreview}
-                setActiveSheet={book.setActiveSheet}
-                addSheets={book.addSheets}
-                notify={setNotice}
-              />
+            <>
+              <section className="workspace-card results-card" aria-labelledby="search-title">
+                <div className="section-heading results-heading">
+                  <div>
+                    <h2 id="search-title">Search your data</h2>
+                    <p>
+                      {preview.totalRows
+                        ? `${preview.matchCount.toLocaleString()} of ${preview.totalRows.toLocaleString()} rows`
+                        : "Upload a CSV to start searching"}
+                    </p>
+                  </div>
+                  <label className="search-box">
+                    <SearchIcon />
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(event) => setSearch(event.currentTarget.value)}
+                      placeholder="Search all columns…"
+                      aria-label="Search current sheet"
+                      disabled={!preview.headers.length}
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        className="clear-search"
+                        aria-label="Clear search"
+                        onClick={() => setSearch("")}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </label>
+                </div>
+                {preview.headers.length ? (
+                  <>
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th className="row-number">#</th>
+                            {preview.headers.map((header, index) => <th key={`${header}-${index}`}>{header}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {preview.rows.map((row) => (
+                            <tr key={row.key}>
+                              <td className="row-number">{row.key + 1}</td>
+                              {row.values.map((value, index) => <td key={`${row.key}-${index}`} title={value}>{value || "—"}</td>)}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {preview.matchCount > PREVIEW_LIMIT && (
+                      <p className="preview-limit">
+                        Showing the first {PREVIEW_LIMIT} of {preview.matchCount.toLocaleString()} matching rows.
+                      </p>
+                    )}
+                    {!preview.rows.length && (
+                      <div className="empty-results">
+                        <SearchIcon />
+                        <strong>No matching rows</strong>
+                        <span>Try a different search term.</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="empty-results">
+                    <RowsIcon />
+                    <strong>Your CSV preview will appear here</strong>
+                    <span>Upload a file above, then search across every column.</span>
+                  </div>
+                )}
+              </section>
+
               {committed && (
-                <AssistantPanel
-                  aiProvider={aiProvider}
-                  workbook={committed}
-                  sheet={findSheet(committed, committed.activeSheetId) ?? sheet}
-                  selectionRange={rangeToA1(selectionRange(selection))}
-                  previewPending={!!book.preview}
-                  store={book.store}
-                  onSendingChange={setAiBusy}
-                  applyConfirmed={book.applyConfirmed}
-                  undo={book.undo}
-                  exportFile={exportFile}
-                  icons={{ sparkle: <SparkleIcon />, send: <SendIcon />, lock: <LockIcon /> }}
-                />
+                <div id="ai-automator">
+                  <AssistantPanel
+                    aiProvider={aiProvider}
+                    workbook={committed}
+                    sheet={findSheet(committed, committed.activeSheetId) ?? sheet}
+                    selectionRange={rangeToA1(selectionRange(selection))}
+                    previewPending={!!book.preview}
+                    store={book.store}
+                    onSendingChange={setAiBusy}
+                    applyConfirmed={book.applyConfirmed}
+                    undo={book.undo}
+                    exportFile={exportFile}
+                    icons={{ sparkle: <SparkleIcon />, send: <SendIcon />, lock: <LockIcon /> }}
+                  />
+                </div>
               )}
-            </div>
+
+              <details className="editor-disclosure">
+                <summary>
+                  <span>
+                    <strong>Spreadsheet editor</strong>
+                    <small>Open the grid to edit cells, formulas, and formatting.</small>
+                  </span>
+                  <span className="editor-disclosure-toggle" aria-hidden="true" />
+                </summary>
+                <div className="editor-section">
+                  <WorkbookPanel
+                    workbook={workbook}
+                    sheet={sheet}
+                    preview={book.preview}
+                    saveState={book.saveState}
+                    locked={aiBusy}
+                    canUndo={book.canUndo}
+                    canRedo={book.canRedo}
+                    selection={selection}
+                    onSelectionChange={setSelection}
+                    apply={book.apply}
+                    undo={book.undo}
+                    redo={book.redo}
+                    confirmPreview={book.confirmPreview}
+                    discardPreview={book.discardPreview}
+                    setActiveSheet={book.setActiveSheet}
+                    addSheets={book.addSheets}
+                    onImportedFile={registerImportedFile}
+                    notify={setNotice}
+                  />
+                </div>
+              </details>
+            </>
           ) : book.loadError ? (
             <section className="workspace-card">
               <p className="empty-results">{book.loadError}</p>
@@ -275,14 +570,14 @@ export default function DashboardClient({
             <section className="workspace-card"><p className="empty-results">Loading your workbook…</p></section>
           )}
           <p className="dashboard-footnote">
-            Your workbook is saved to the shared team workspace. Chat history remains saved in this browser.
+            When MongoDB is configured, workbook data, uploaded files, and AI history sync across the team.
+            CSV exports contain raw values; use Excel (.xlsx) to preserve formatting and formulas.
           </p>
         </section>
       </main>
     </div>
   );
 }
-
 
 function BrandMark() {
   return (
@@ -347,6 +642,15 @@ function LockIcon() {
     <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
       <rect x="3.5" y="7.5" width="11" height="8" rx="1.7" stroke="currentColor" strokeWidth="1.4" />
       <path d="M5.8 7.5V5.3a3.2 3.2 0 0 1 6.4 0v2.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="8.7" cy="8.7" r="5.5" stroke="currentColor" strokeWidth="1.6" />
+      <path d="m12.8 12.8 4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
 }

@@ -79,6 +79,8 @@ export function AssistantPanel({
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  const [historyOffline, setHistoryOffline] = useState(false);
   const [failedQuestion, setFailedQuestion] = useState("");
   const [sending, setSending] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
@@ -86,6 +88,7 @@ export function AssistantPanel({
   const fileInput = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const chatLoaded = useRef(false);
+  const historySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isClaude = aiProvider === "anthropic";
   const hasData = !!usedRange(sheet);
 
@@ -94,17 +97,55 @@ export function AssistantPanel({
       .loadChat()
       .then((turns) => {
         setEntries(turns.filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.content === "string") as ChatEntry[]);
-      })
-      .catch(() => undefined)
-      .finally(() => {
         chatLoaded.current = true;
+        setHistoryOffline(false);
+        setHistoryError("");
+      })
+      .catch((error: unknown) => {
+        void store
+          .loadLocalChat()
+          .then((turns) => {
+            setEntries(turns.filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.content === "string") as ChatEntry[]);
+            chatLoaded.current = true;
+            setHistoryOffline(true);
+            setHistoryError(
+              `${error instanceof Error ? error.message : "AI history could not be loaded from MongoDB."} Using the browser's saved history; messages will remain local until MongoDB is available.`,
+            );
+          })
+          .catch((localError: unknown) => {
+            setHistoryError(
+              `${error instanceof Error ? error.message : "AI history could not be loaded from MongoDB."} ${
+                localError instanceof Error ? localError.message : "The browser history could not be loaded."
+              }`,
+            );
+          });
       });
   }, [store]);
 
   useEffect(() => {
     if (!chatLoaded.current) return;
-    void store.saveChat(entries).catch(() => undefined);
-  }, [entries, store]);
+    if (historySaveTimer.current) clearTimeout(historySaveTimer.current);
+    historySaveTimer.current = setTimeout(() => {
+      if (historyOffline) {
+        store
+          .saveLocalChat(entries)
+          .catch((error: unknown) => {
+            setHistoryError(error instanceof Error ? error.message : "AI history could not be saved in this browser.");
+          });
+        return;
+      }
+      store
+        .saveChat(entries)
+        .then(() => setHistoryError(""))
+        .catch((error: unknown) => {
+          setHistoryOffline(true);
+          setHistoryError(error instanceof Error ? error.message : "AI history could not be saved to MongoDB.");
+        });
+    }, 250);
+    return () => {
+      if (historySaveTimer.current) clearTimeout(historySaveTimer.current);
+    };
+  }, [entries, historyOffline, store]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
@@ -156,6 +197,10 @@ export function AssistantPanel({
   async function ask(question: string) {
     const trimmed = question.trim();
     if (!trimmed || sending) return;
+    if (!chatLoaded.current) {
+      setError("Loading your conversation history. Please try again in a moment.");
+      return;
+    }
     if (previewPending) {
       setError("Apply or discard the previewed changes before asking for more.");
       return;
@@ -283,10 +328,16 @@ export function AssistantPanel({
       <p className="ai-disclosure">
         {icons.lock}
         {isClaude
-          ? "When you ask, your request, recent chat, the workbook and any attachment are sent to Claude so it can read and edit your sheets."
+          ? "When you ask, your request, recent chat, the workbook and any attachment are sent to Claude so it can read and edit your sheets. Conversation history is saved in your shared MongoDB workspace."
           : "Your question, recent chat, column summaries and sample rows are sent to the AI provider when you ask."}{" "}
         Avoid personal or sensitive data.
       </p>
+
+      {historyError && (
+        <p className="chat-persistence-error" role="alert">
+          Conversation history is not synchronized: {historyError}
+        </p>
+      )}
 
       <div className="chat-messages" role="log" aria-live="polite" aria-label="AI chat" ref={logRef}>
         {entries.length === 0 ? (

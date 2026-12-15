@@ -1,5 +1,15 @@
 import "server-only";
-import { MongoClient, type Db } from "mongodb";
+import { createHash } from "node:crypto";
+import { Binary, MongoClient, type Db } from "mongodb";
+import type { WorkbookFileRecord } from "@/lib/workbook/types";
+
+export type TeamWorkspaceDocument = {
+  _id: string;
+  workbookGzip?: Binary;
+  chatGzip?: Binary;
+  files?: WorkbookFileRecord[];
+  updatedAt: Date;
+};
 
 export class MongoConfigurationError extends Error {
   constructor() {
@@ -13,6 +23,10 @@ type MongoGlobal = typeof globalThis & {
 };
 
 const globalForMongo = globalThis as MongoGlobal;
+
+export function teamWorkspaceId(email: string) {
+  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
 
 export async function getMongoDb(): Promise<Db> {
   const uri = process.env.MONGODB_URI?.trim();

@@ -22,6 +22,7 @@ export type PendingPreview = {
 };
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
+export type AddSheetsResult = { notes: string[]; workbook: Workbook | null };
 
 type History = { past: Workbook[]; present: Workbook | null; future: Workbook[] };
 
@@ -46,12 +47,33 @@ export function useWorkbook(accountKey: string) {
         loaded.current = true;
         setHistory({ past: [], present: workbook, future: [] });
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         if (cancelled) return;
+        const remoteError = error instanceof Error
+          ? error.message
+          : "The shared workbook could not be loaded from MongoDB.";
+        let local: Workbook | null = null;
+        let localError = "";
+        try {
+          local = await store.loadLocal();
+        } catch (backupError) {
+          localError = backupError instanceof Error ? backupError.message : "The browser backup could not be loaded.";
+        }
+        if (cancelled) return;
+
+        const fallback = local ? parseWorkbook(local) : null;
+        if (local && !fallback) {
+          const temporary = createWorkbook(crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString());
+          setHistory({ past: [], present: temporary, future: [] });
+          setLoadError(`${remoteError} The browser backup is invalid and was left untouched. A temporary workbook is open.`);
+          return;
+        }
+
+        const workbook = fallback ?? createWorkbook(crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString());
+        loaded.current = true;
+        setHistory({ past: [], present: workbook, future: [] });
         setLoadError(
-          error instanceof Error
-            ? error.message
-            : "The shared workbook could not be loaded. Check the MongoDB configuration and retry; no local changes were overwritten.",
+          `${remoteError} ${localError ? `${localError} ` : ""}Showing browser data only; changes will not sync to other devices until MongoDB is configured.`,
         );
       });
     return () => {
@@ -169,9 +191,9 @@ export function useWorkbook(accountKey: string) {
 
   /** Adds imported sheets, applying the default template when one is set. */
   const addSheets = useCallback(
-    (sheets: Sheet[]): string[] => {
+    (sheets: Sheet[]): AddSheetsResult => {
       const current = history.present;
-      if (!current) return [];
+      if (!current) return { notes: [], workbook: null };
       const notes: string[] = [];
       const taken = new Set(current.sheets.map((s) => s.name.toLowerCase()));
       let next: Workbook = current;
@@ -197,7 +219,7 @@ export function useWorkbook(accountKey: string) {
         }
       }
       commit(next);
-      return notes;
+      return { notes, workbook: next };
     },
     [commit, history.present],
   );
@@ -214,6 +236,7 @@ export function useWorkbook(accountKey: string) {
     loadError,
     saveError,
     clearSaveError: () => setSaveError(""),
+    clearLoadError: () => setLoadError(""),
     canUndo: history.past.length > 0 && !preview,
     canRedo: history.future.length > 0 && !preview,
     store,

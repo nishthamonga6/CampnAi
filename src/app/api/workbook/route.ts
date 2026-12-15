@@ -1,9 +1,13 @@
-import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Binary } from "mongodb";
 import { NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
-import { getMongoDb, MongoConfigurationError } from "@/lib/mongodb";
+import {
+  getMongoDb,
+  MongoConfigurationError,
+  teamWorkspaceId,
+  type TeamWorkspaceDocument,
+} from "@/lib/mongodb";
 import { parseWorkbook } from "@/lib/workbook/validate";
 import type { Workbook } from "@/lib/workbook/types";
 
@@ -13,16 +17,6 @@ const MAX_COMPRESSED_BYTES = 4_300_000;
 const MAX_JSON_BYTES = 60_000_000;
 const MAX_STORED_BYTES = 15 * 1024 * 1024;
 const WORKSPACE_COLLECTION = "workspaces";
-
-type WorkspaceDocument = {
-  _id: string;
-  workbookGzip: Binary;
-  updatedAt: Date;
-};
-
-function workspaceId(email: string) {
-  return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
-}
 
 function compressedJsonResponse(value: unknown) {
   const body = gzipSync(Buffer.from(JSON.stringify(value)));
@@ -70,7 +64,8 @@ async function readRequestBody(request: Request): Promise<unknown> {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-async function readStoredWorkbook(document: WorkspaceDocument): Promise<Workbook> {
+async function readStoredWorkbook(document: TeamWorkspaceDocument): Promise<Workbook> {
+  if (!document.workbookGzip) throw new Error("Stored workbook is missing.");
   const compressed = document.workbookGzip.value();
   const json = gunzipSync(compressed, { maxOutputLength: MAX_JSON_BYTES }).toString("utf8");
   const workbook = parseWorkbook(JSON.parse(json));
@@ -98,9 +93,9 @@ export async function GET() {
   }
 
   try {
-    const collection = (await getMongoDb()).collection<WorkspaceDocument>(WORKSPACE_COLLECTION);
-    const document = await collection.findOne({ _id: workspaceId(session.email) });
-    const workbook = document ? await readStoredWorkbook(document) : null;
+    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
+    const document = await collection.findOne({ _id: teamWorkspaceId(session.email) });
+    const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
     return compressedJsonResponse({ workbook });
   } catch (error) {
     return databaseErrorResponse(error, "load");
@@ -140,9 +135,9 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const collection = (await getMongoDb()).collection<WorkspaceDocument>(WORKSPACE_COLLECTION);
+    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
     await collection.updateOne(
-      { _id: workspaceId(session.email) },
+      { _id: teamWorkspaceId(session.email) },
       { $set: { workbookGzip: new Binary(compressed), updatedAt: new Date() } },
       { upsert: true },
     );
