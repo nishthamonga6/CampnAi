@@ -87,40 +87,13 @@ export function AssistantPanel({
   const [attaching, setAttaching] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
-  const chatLoaded = useRef(false);
+  const chatLoaded = useRef(true);
   const historySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const supportsWorkbookTools = aiProvider === "anthropic" || aiProvider === "gemini";
   const hasData = !!usedRange(sheet);
 
-  useEffect(() => {
-    store
-      .loadChat()
-      .then((turns) => {
-        setEntries(turns.filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.content === "string") as ChatEntry[]);
-        chatLoaded.current = true;
-        setHistoryOffline(false);
-        setHistoryError("");
-      })
-      .catch((error: unknown) => {
-        void store
-          .loadLocalChat()
-          .then((turns) => {
-            setEntries(turns.filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.content === "string") as ChatEntry[]);
-            chatLoaded.current = true;
-            setHistoryOffline(true);
-            setHistoryError(
-              `${error instanceof Error ? error.message : "AI history could not be loaded from MongoDB."} Using the browser's saved history; messages will remain local until MongoDB is available.`,
-            );
-          })
-          .catch((localError: unknown) => {
-            setHistoryError(
-              `${error instanceof Error ? error.message : "AI history could not be loaded from MongoDB."} ${
-                localError instanceof Error ? localError.message : "The browser history could not be loaded."
-              }`,
-            );
-          });
-      });
-  }, [store]);
+  // Every visit starts with a new, empty chat. The save effect below runs once on load
+  // with no messages, which also clears the conversation stored from earlier visits.
 
   useEffect(() => {
     if (!chatLoaded.current) return;
@@ -192,6 +165,15 @@ export function AssistantPanel({
     const result = (await response.json().catch(() => ({}))) as { answer?: string; error?: string };
     if (!response.ok || !result.answer) throw new Error(result.error ?? "The AI assistant could not answer. Try again.");
     return result.answer;
+  }
+
+  function newChat() {
+    if (sending) return;
+    setEntries([]);
+    setInput("");
+    setError("");
+    setFailedQuestion("");
+    setAttachment(null);
   }
 
   async function ask(question: string) {
@@ -319,6 +301,15 @@ export function AssistantPanel({
           <h2 id="assistant-title">Ask CampnAi</h2>
           <p>{supportsWorkbookTools ? "Ask anything, or tell it what to do with your sheets." : "Ask anything, or get answers grounded in your sheet."}</p>
         </div>
+        <button
+          type="button"
+          className="new-chat-button"
+          onClick={newChat}
+          disabled={sending || (!entries.length && !error && !attachment)}
+          title="Clear this conversation and start a new chat"
+        >
+          + New chat
+        </button>
         <span className={`provider-badge${aiProvider ? " is-configured" : ""}`}>
           {icons.sparkle}
           {aiProvider === "anthropic" ? "Claude API" : aiProvider === "openai" ? "OpenAI API" : aiProvider === "gemini" ? "Google Gemini API" : "AI provider needs setup"}
@@ -328,7 +319,7 @@ export function AssistantPanel({
       <p className="ai-disclosure">
         {icons.lock}
         {supportsWorkbookTools
-          ? `When you ask, your request, recent chat, the workbook and any attachment are sent to ${aiProvider === "gemini" ? "Google Gemini" : "Claude"} so it can read and edit your sheets. Conversation history is saved in your shared MongoDB workspace.`
+          ? `When you ask, your request, recent chat, the workbook and any attachment are sent to ${aiProvider === "gemini" ? "Google Gemini" : "Claude"} so it can read and edit your sheets. Each visit starts a new chat; use New chat to clear the conversation at any time.`
           : "Your question, recent chat, column summaries and sample rows are sent to the AI provider when you ask."}{" "}
         Avoid personal or sensitive data.
       </p>

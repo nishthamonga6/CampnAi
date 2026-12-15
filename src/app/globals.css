@@ -1756,6 +1756,10 @@ h1 {
   color: #8a94a5;
 }
 
+.save-local {
+  color: #a15c00;
+}
+
 .save-error {
   color: #c62828;
 }
@@ -2385,6 +2389,75 @@ h1 {
 .sidebar-file-button.selected {
   color: #075fd0;
   background: #eff5ff;
+}
+
+.new-chat-button {
+  margin-left: auto;
+  padding: 7px 12px;
+  border: 1px solid #c9d8f0;
+  border-radius: 8px;
+  color: #075fd0;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.new-chat-button:hover:not(:disabled) {
+  background: #eff5ff;
+}
+
+.new-chat-button:disabled {
+  color: #a9b3c2;
+  border-color: #e3e8ef;
+  cursor: default;
+}
+
+.sidebar-file-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sidebar-file-row .sidebar-file-button {
+  min-width: 0;
+  flex: 1;
+}
+
+.sidebar-file-delete {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  color: #929cad;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.sidebar-file-delete svg {
+  width: 15px;
+  height: 15px;
+}
+
+.sidebar-file-row:hover .sidebar-file-delete,
+.sidebar-file-delete:focus-visible {
+  opacity: 1;
+}
+
+.sidebar-file-delete:hover {
+  color: #c62828;
+  background: #fdecec;
+}
+
+.sidebar-file-delete:disabled {
+  cursor: wait;
+  opacity: 0.3;
 }
 
 .sidebar-files-empty {

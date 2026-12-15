@@ -3,7 +3,9 @@ import { Binary } from "mongodb";
 import { NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
 import {
+  describeMongoError,
   getMongoDb,
+  logMongoError,
   MongoConfigurationError,
   teamWorkspaceId,
   type TeamWorkspaceDocument,
@@ -18,13 +20,18 @@ const MAX_JSON_BYTES = 60_000_000;
 const MAX_STORED_BYTES = 15 * 1024 * 1024;
 const WORKSPACE_COLLECTION = "workspaces";
 
+/**
+ * Sends gzipped JSON as plain bytes that the browser decompresses itself. A
+ * Content-Encoding header is not used because Next.js and hosting proxies
+ * compress or rewrite such responses again, which left them unreadable.
+ */
 function compressedJsonResponse(value: unknown) {
   const body = gzipSync(Buffer.from(JSON.stringify(value)));
   return new NextResponse(body, {
     headers: {
-      "Cache-Control": "no-store",
-      "Content-Encoding": "gzip",
-      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      "Content-Type": "application/octet-stream",
+      "X-Body-Encoding": "gzip",
     },
   });
 }
@@ -73,15 +80,14 @@ async function readStoredWorkbook(document: TeamWorkspaceDocument): Promise<Work
   return workbook;
 }
 
+function countCells(workbook: Workbook) {
+  return workbook.sheets.reduce((total, sheet) => total + Object.keys(sheet.cells).length, 0);
+}
+
 function databaseErrorResponse(error: unknown, action: "load" | "save") {
-  if (error instanceof MongoConfigurationError) {
-    return NextResponse.json({ error: error.message }, { status: 503 });
-  }
-  console.error(`[api/workbook] MongoDB ${action} failed`, {
-    name: error instanceof Error ? error.name : "UnknownError",
-  });
+  if (!(error instanceof MongoConfigurationError)) logMongoError(`api/workbook ${action}`, error);
   return NextResponse.json(
-    { error: `Could not ${action} the shared workbook. Check the MongoDB server configuration.` },
+    { error: describeMongoError(error) ?? `Could not ${action} the shared workbook. Check the MongoDB server configuration.` },
     { status: 503 },
   );
 }
@@ -134,11 +140,39 @@ export async function PUT(request: Request) {
     );
   }
 
+  const cellCount = countCells(workbook);
   try {
     const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
+    const workspaceId = teamWorkspaceId(session.email);
+
+    // Never let a brand-new empty workbook (for example from a browser that could not read
+    // the saved one) replace a saved workbook that has data. Edits keep the workbook id, so
+    // clearing cells in the real workbook is still saved.
+    if (cellCount === 0) {
+      const existing = await collection.findOne(
+        { _id: workspaceId },
+        { projection: { workbookId: 1, cellCount: 1, workbookGzip: 1 } },
+      );
+      if (existing?.workbookGzip) {
+        let storedId = existing.workbookId;
+        let storedCells = existing.cellCount;
+        if (storedId === undefined || storedCells === undefined) {
+          const stored = await readStoredWorkbook(existing as TeamWorkspaceDocument).catch(() => null);
+          storedId = stored?.id;
+          storedCells = stored ? countCells(stored) : 0;
+        }
+        if (storedId && storedId !== workbook.id && (storedCells ?? 0) > 0) {
+          return NextResponse.json(
+            { error: "The saved team workbook was not replaced with an empty one. Reload the page to load the saved data." },
+            { status: 409 },
+          );
+        }
+      }
+    }
+
     await collection.updateOne(
-      { _id: teamWorkspaceId(session.email) },
-      { $set: { workbookGzip: new Binary(compressed), updatedAt: new Date() } },
+      { _id: workspaceId },
+      { $set: { workbookGzip: new Binary(compressed), workbookId: workbook.id, cellCount, updatedAt: new Date() } },
       { upsert: true },
     );
     return new NextResponse(null, { status: 204 });

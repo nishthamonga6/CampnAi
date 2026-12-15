@@ -11,6 +11,7 @@ import {
   toA1,
   type RangeRef,
 } from "./address.ts";
+import { formatCellValue, isDateFormat, parseDateString } from "./numfmt.ts";
 import {
   MAX_COLS,
   MAX_ROWS,
@@ -1017,7 +1018,10 @@ export function exportSheetToCsv(sheet: Sheet, getValue?: GetValue): string {
       if (isErrorValue(value)) line.push(value.error);
       else if (value === null || value === undefined) line.push("");
       else if (typeof value === "boolean") line.push(value ? "TRUE" : "FALSE");
-      else line.push(String(value));
+      else if (typeof value === "number" && isDateFormat(cell.s?.numFmt ?? sheet.columnStyles?.[colToLetters(c)]?.numFmt)) {
+        // Dates are numbers inside the sheet; write them as dates, not serial numbers.
+        line.push(formatCellValue(value, cell.s?.numFmt ?? sheet.columnStyles?.[colToLetters(c)]?.numFmt));
+      } else line.push(String(value));
     }
     rows.push(line);
   }
@@ -1025,6 +1029,7 @@ export function exportSheetToCsv(sheet: Sheet, getValue?: GetValue): string {
 }
 
 const PLAIN_NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function csvCellValue(text: string): CellValue {
   if (PLAIN_NUMBER.test(text) && text.replace(/[-.]/g, "").length <= 15) {
@@ -1044,8 +1049,12 @@ export function csvToSheet(name: string, rows: string[][]): Sheet {
     for (let c = 0; c < colLimit; c++) {
       const text = row[c] ?? "";
       if (text === "") continue;
-      // Header row stays text exactly as written.
-      sheet.cells[cellKey(r, c)] = { v: r === 0 ? text : csvCellValue(text) };
+      // Header row stays text exactly as written. ISO dates (2026-02-10) become real
+      // dates shown the same way, so sorting, filters, formulas and rules treat them as dates.
+      const isoDate = r > 0 && ISO_DATE.test(text) ? parseDateString(text) : null;
+      sheet.cells[cellKey(r, c)] = isoDate !== null
+        ? { v: isoDate, s: { numFmt: "yyyy-mm-dd" } }
+        : { v: r === 0 ? text : csvCellValue(text) };
       if (c > maxCol) maxCol = c;
     }
   }

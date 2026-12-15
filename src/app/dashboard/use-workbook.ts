@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createWorkbook, findSheet } from "@/lib/workbook/model";
+import { createSheet, createWorkbook, findSheet } from "@/lib/workbook/model";
 import {
   OperationError,
   replayOperations,
@@ -9,7 +9,7 @@ import {
   type OperationOutcome,
   type RecordedOperation,
 } from "@/lib/workbook/operations";
-import { createTeamStore, type WorkbookStore } from "@/lib/workbook/store";
+import { createTeamStore, RemoteUnavailableError, type WorkbookStore } from "@/lib/workbook/store";
 import type { Sheet, Workbook } from "@/lib/workbook/types";
 import { parseWorkbook } from "@/lib/workbook/validate";
 
@@ -21,7 +21,7 @@ export type PendingPreview = {
   operations: RecordedOperation[];
 };
 
-export type SaveState = "idle" | "saving" | "saved" | "error";
+export type SaveState = "idle" | "saving" | "saved" | "local" | "error";
 export type AddSheetsResult = { notes: string[]; workbook: Workbook | null };
 
 type History = { past: Workbook[]; present: Workbook | null; future: Workbook[] };
@@ -34,47 +34,68 @@ export function useWorkbook(accountKey: string) {
   const [loadError, setLoadError] = useState("");
   const [saveError, setSaveError] = useState("");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const loaded = useRef(false);
+  // True once the shared copy has been loaded (or found unreachable); saving waits for it.
+  const [ready, setReady] = useState(false);
+  // The workbook last read from or written to the shared store, so it is not sent straight back.
+  const lastSynced = useRef<Workbook | null>(null);
+  const offlineNoticeShown = useRef(false);
+  const historyRef = useRef(history);
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
 
-  // Load once.
+  // Load once: show the browser copy at once, then switch to the shared copy when it arrives.
   useEffect(() => {
     let cancelled = false;
+    const blank = () => createWorkbook(crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString());
+
+    // null: no browser copy; "invalid": a copy that failed validation and must be left alone.
+    const localRead: Promise<Workbook | "invalid" | null> = store
+      .loadLocal()
+      .then((local) => (local ? parseWorkbook(local) ?? "invalid" : null))
+      .catch(() => null);
+
+    void localRead.then((local) => {
+      if (cancelled || !local || local === "invalid") return;
+      setHistory((h) => (h.present ? h : { past: [], present: local, future: [] }));
+    });
+
     store
       .load()
-      .then((stored) => {
+      .then((remote) => {
         if (cancelled) return;
-        const workbook = (stored && parseWorkbook(stored)) || createWorkbook(crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString());
-        loaded.current = true;
-        setHistory({ past: [], present: workbook, future: [] });
+        const shared = remote ? parseWorkbook(remote) : null;
+        const before = historyRef.current;
+        // Edits made while loading are kept when they sit on top of the latest shared version.
+        const conflict = !!shared && before.past.length > 0 && before.past[0].updatedAt !== shared.updatedAt;
+        lastSynced.current = shared;
+        setHistory((h) => {
+          if (h.past.length === 0) return { past: [], present: shared ?? h.present ?? blank(), future: [] };
+          if (!shared || h.past[0].updatedAt === shared.updatedAt) return h;
+          return { past: [...h.past, h.present!].slice(-MAX_HISTORY), present: shared, future: [] };
+        });
+        if (conflict) {
+          setLoadError("A newer version of the shared workbook was loaded. Press Undo to bring back the edits you made while it was loading.");
+        }
+        setReady(true);
       })
       .catch(async (error: unknown) => {
+        const local = await localRead;
         if (cancelled) return;
-        const remoteError = error instanceof Error
-          ? error.message
-          : "The shared workbook could not be loaded from MongoDB.";
-        let local: Workbook | null = null;
-        let localError = "";
-        try {
-          local = await store.loadLocal();
-        } catch (backupError) {
-          localError = backupError instanceof Error ? backupError.message : "The browser backup could not be loaded.";
-        }
-        if (cancelled) return;
-
-        const fallback = local ? parseWorkbook(local) : null;
-        if (local && !fallback) {
-          const temporary = createWorkbook(crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString());
-          setHistory({ past: [], present: temporary, future: [] });
-          setLoadError(`${remoteError} The browser backup is invalid and was left untouched. A temporary workbook is open.`);
+        const remoteError = error instanceof Error ? error.message : "The shared workbook could not be loaded from MongoDB.";
+        if (local === "invalid") {
+          setHistory((h) => (h.present ? h : { past: [], present: blank(), future: [] }));
+          setLoadError(`${remoteError} The browser backup is invalid and was left untouched. A temporary workbook is open and will not be saved.`);
           return;
         }
-
-        const workbook = fallback ?? createWorkbook(crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString());
-        loaded.current = true;
-        setHistory({ past: [], present: workbook, future: [] });
-        setLoadError(
-          `${remoteError} ${localError ? `${localError} ` : ""}Showing browser data only; changes will not sync to other devices until MongoDB is configured.`,
-        );
+        // Only edits made from here on are saved; the copy just read is not written back.
+        const fallback = local ?? blank();
+        lastSynced.current = fallback;
+        setHistory((h) => (h.present ? h : { past: [], present: fallback, future: [] }));
+        offlineNoticeShown.current = true;
+        setSaveState("local");
+        setLoadError(`${remoteError} Showing the copy saved in this browser. Changes are kept here and will reach the team once the shared workspace is reachable.`);
+        setReady(true);
       });
     return () => {
       cancelled = true;
@@ -84,17 +105,28 @@ export function useWorkbook(accountKey: string) {
   // Save after changes settle.
   const present = history.present;
   useEffect(() => {
-    if (!present || !loaded.current) return;
+    if (!present || !ready || present === lastSynced.current) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       setSaveState("saving");
       store
         .save(present)
         .then(() => {
+          lastSynced.current = present;
+          offlineNoticeShown.current = false;
           setSaveState("saved");
           setSaveError("");
         })
         .catch((error: unknown) => {
+          if (error instanceof RemoteUnavailableError) {
+            // Saved in this browser; the shared database is unreachable for now.
+            setSaveState("local");
+            if (!offlineNoticeShown.current) {
+              offlineNoticeShown.current = true;
+              setSaveError(`${error.message} Your changes are saved in this browser.`);
+            }
+            return;
+          }
           setSaveState("error");
           setSaveError(error instanceof Error ? error.message : "The shared workbook could not be saved.");
         });
@@ -102,7 +134,7 @@ export function useWorkbook(accountKey: string) {
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
     };
-  }, [present, store]);
+  }, [present, ready, store]);
 
   const commit = useCallback((next: Workbook, recordHistory = true) => {
     setHistory((h) => {
@@ -224,6 +256,23 @@ export function useWorkbook(accountKey: string) {
     [commit, history.present],
   );
 
+  /** Removes sheets (for example those of a deleted file). An empty sheet is left if none remain. */
+  const removeSheets = useCallback(
+    (sheetIds: string[]): Workbook | null => {
+      const current = history.present;
+      if (!current) return null;
+      const doomed = new Set(sheetIds);
+      let sheets = current.sheets.filter((sheet) => !doomed.has(sheet.id));
+      if (sheets.length === current.sheets.length) return current;
+      if (!sheets.length) sheets = [createSheet(crypto.randomUUID(), "Sheet1")];
+      const activeSheetId = sheets.some((sheet) => sheet.id === current.activeSheetId) ? current.activeSheetId : sheets[0].id;
+      const next: Workbook = { ...current, sheets, activeSheetId, updatedAt: new Date().toISOString() };
+      commit(next);
+      return next;
+    },
+    [commit, history.present],
+  );
+
   const workbook = preview ? preview.proposed : history.present;
   const activeSheet = workbook ? findSheet(workbook, workbook.activeSheetId) : null;
 
@@ -248,5 +297,6 @@ export function useWorkbook(accountKey: string) {
     discardPreview,
     setActiveSheet,
     addSheets,
+    removeSheets,
   };
 }

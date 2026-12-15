@@ -1,9 +1,11 @@
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { Binary } from "mongodb";
 import { NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
 import {
+  describeMongoError,
   getMongoDb,
+  logMongoError,
   MongoConfigurationError,
   teamWorkspaceId,
   type TeamWorkspaceDocument,
@@ -27,14 +29,9 @@ type CsvFileChunkDocument = {
 };
 
 function databaseErrorResponse(error: unknown) {
-  if (error instanceof MongoConfigurationError) {
-    return NextResponse.json({ error: error.message }, { status: 503 });
-  }
-  console.error("[api/csv-files/content] MongoDB save failed", {
-    name: error instanceof Error ? error.name : "UnknownError",
-  });
+  if (!(error instanceof MongoConfigurationError)) logMongoError("api/csv-files/content save", error);
   return NextResponse.json(
-    { error: "Could not save the uploaded file contents to MongoDB." },
+    { error: describeMongoError(error) ?? "Could not save the uploaded file contents to MongoDB." },
     { status: 503 },
   );
 }
@@ -108,5 +105,59 @@ export async function PUT(request: Request) {
     return NextResponse.json({ complete });
   } catch (error) {
     return databaseErrorResponse(error);
+  }
+}
+
+/**
+ * Returns the original uploaded file, rebuilt from its stored parts, so a sheet
+ * that went missing from the workbook can be restored. Sent gzipped as plain
+ * bytes (X-Body-Encoding: gzip) to stay under hosting response limits.
+ */
+export async function GET(request: Request) {
+  const session = await getTeamSession();
+  if (!session) {
+    return NextResponse.json({ error: "Sign in to open uploaded files." }, { status: 401 });
+  }
+  const fileId = new URL(request.url).searchParams.get("id") ?? "";
+  if (!/^[a-zA-Z0-9-]{1,80}$/.test(fileId)) {
+    return NextResponse.json({ error: "The requested file is invalid." }, { status: 400 });
+  }
+
+  const workspaceId = teamWorkspaceId(session.email);
+  try {
+    const db = await getMongoDb();
+    const workspace = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne(
+      { _id: workspaceId, "files.id": fileId },
+      { projection: { files: 1 } },
+    );
+    const file = workspace?.files?.find((item) => item.id === fileId);
+    if (!file) return NextResponse.json({ error: "This file is no longer in the shared workspace." }, { status: 404 });
+
+    const chunks = await db
+      .collection<CsvFileChunkDocument>(CHUNK_COLLECTION)
+      .find({ workspaceId, fileId })
+      .sort({ index: 1 })
+      .toArray();
+    const total = chunks[0]?.total ?? 0;
+    if (!total || chunks.length !== total || chunks.some((chunk, i) => chunk.index !== i)) {
+      return NextResponse.json(
+        { error: `The original contents of ${file.name} were not fully saved. Delete it and upload the file again.` },
+        { status: 404 },
+      );
+    }
+    const original = Buffer.concat(chunks.map((chunk) => gunzipSync(chunk.contentGzip.value())));
+    return new NextResponse(gzipSync(original), {
+      headers: {
+        "Cache-Control": "no-store, no-transform",
+        "Content-Type": "application/octet-stream",
+        "X-Body-Encoding": "gzip",
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof MongoConfigurationError)) logMongoError("api/csv-files/content load", error);
+    return NextResponse.json(
+      { error: describeMongoError(error) ?? "Could not load the uploaded file from MongoDB." },
+      { status: 503 },
+    );
   }
 }

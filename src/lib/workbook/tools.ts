@@ -160,7 +160,7 @@ export const SHEET_TOOLS: Tool[] = [
   {
     name: "apply_conditional_formatting",
     description:
-      'Add a live rule that styles cells when a condition holds (stays correct as data changes). To highlight whole rows based on one column (e.g. "pending clients in yellow"), give the full data range (e.g. "A2:H500") and test_column (e.g. "Status").',
+      'Add a live rule that styles cells when a condition holds (stays correct as data changes). To highlight whole rows based on one column (e.g. "pending clients in yellow"), give the full data range (e.g. "A2:H500") and test_column (e.g. "Status"). For number and date comparisons ("amount over 5000", "due before 1 March 2026") use greaterThan, lessThan or between with test_column and the value as a number or a yyyy-mm-dd date; use the formula kind only when no other kind fits.',
     input_schema: {
       type: "object",
       properties: {
@@ -426,7 +426,7 @@ export const SHEET_TOOLS: Tool[] = [
           items: {
             type: "object",
             properties: {
-              column: { type: "string" },
+              column: { type: "string", description: "Letter or header name of the values, e.g. \"Amount\". Required for sum, average, min and max." },
               function: { type: "string", enum: ["sum", "count", "average", "min", "max"] },
               label: { type: "string" },
             },

@@ -174,3 +174,14 @@ test("browser replay of server-recorded operations reproduces the same workbook"
   assert.deepEqual(client, server);
   assert.equal(findSheet(client, "Clients").colWidths["0"], 222);
 });
+
+test("summary table without a value column sums the column named in the label, not the group column", () => {
+  const sheet = { ...csvToSheet("Clients", [["Client", "Status", "Amount"], ["A", "Pending", "100"], ["B", "Done", "50"], ["C", "Pending", "25"]]), id: "s1" };
+  const base = { ...createWorkbook("wb", "s1", "2026-12-15T00:00:00.000Z"), sheets: [sheet], activeSheetId: "s1" };
+  const out = runOperation(base, "create_summary_table", { source_sheet: "Clients", group_by: "Status", aggregates: [{ function: "sum", label: "Total Amount" }] }, ctx()).workbook;
+  const summary = out.sheets.find((s) => s.name !== "Clients");
+  const view = buildSheetView(out, summary);
+  assert.equal(view.display(1, 0).text, "Done");
+  assert.equal(view.display(1, 1).text, "50");
+  assert.equal(view.display(2, 1).text, "125");
+});

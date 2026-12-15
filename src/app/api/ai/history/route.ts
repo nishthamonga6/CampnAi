@@ -3,7 +3,9 @@ import { Binary } from "mongodb";
 import { NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
 import {
+  describeMongoError,
   getMongoDb,
+  logMongoError,
   MongoConfigurationError,
   teamWorkspaceId,
   type TeamWorkspaceDocument,
@@ -58,14 +60,9 @@ function parseTurns(value: unknown): ChatTurn[] | null {
 }
 
 function databaseErrorResponse(error: unknown, action: "load" | "save") {
-  if (error instanceof MongoConfigurationError) {
-    return NextResponse.json({ error: error.message }, { status: 503 });
-  }
-  console.error(`[api/ai/history] MongoDB ${action} failed`, {
-    name: error instanceof Error ? error.name : "UnknownError",
-  });
+  if (!(error instanceof MongoConfigurationError)) logMongoError(`api/ai/history ${action}`, error);
   return NextResponse.json(
-    { error: `Could not ${action} AI history. Check the MongoDB server configuration.` },
+    { error: describeMongoError(error) ?? `Could not ${action} AI history. Check the MongoDB server configuration.` },
     { status: 503 },
   );
 }

@@ -220,7 +220,7 @@ export function WorkbookPanel({
           <p>
             {sheet.name} · {matchCount !== null ? `${matchCount.toLocaleString()} matching rows` : `${Math.max(0, (usedRange(sheet)?.r2 ?? -1) + 1).toLocaleString()} rows`} ·{" "}
             <span className={`save-state save-${saveState}`}>
-              {saveState === "saving" ? "Saving…" : saveState === "error" ? "Cloud save failed" : "Saved to team workspace"}
+              {saveState === "saving" ? "Saving…" : saveState === "error" ? "Cloud save failed" : saveState === "local" ? "Saved in this browser only" : "Saved to team workspace"}
             </span>
           </p>
         </div>

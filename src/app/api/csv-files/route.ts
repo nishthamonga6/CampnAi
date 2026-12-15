@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
 import {
+  describeMongoError,
   getMongoDb,
+  logMongoError,
   MongoConfigurationError,
   teamWorkspaceId,
   type TeamWorkspaceDocument,
@@ -11,6 +13,7 @@ import type { WorkbookFileRecord } from "@/lib/workbook/types";
 export const runtime = "nodejs";
 
 const WORKSPACE_COLLECTION = "workspaces";
+const CHUNK_COLLECTION = "csv_file_chunks";
 const MAX_FILES = 200;
 const MAX_FILE_SIZE = 50_000_000;
 
@@ -35,14 +38,9 @@ function isFileRecord(value: unknown): value is WorkbookFileRecord {
 }
 
 function databaseErrorResponse(error: unknown, action: "load" | "save") {
-  if (error instanceof MongoConfigurationError) {
-    return NextResponse.json({ error: error.message }, { status: 503 });
-  }
-  console.error(`[api/csv-files] MongoDB ${action} failed`, {
-    name: error instanceof Error ? error.name : "UnknownError",
-  });
+  if (!(error instanceof MongoConfigurationError)) logMongoError(`api/csv-files ${action}`, error);
   return NextResponse.json(
-    { error: `Could not ${action} the shared CSV file list. Check the MongoDB server configuration.` },
+    { error: describeMongoError(error) ?? `Could not ${action} the shared CSV file list. Check the MongoDB server configuration.` },
     { status: 503 },
   );
 }
@@ -117,6 +115,32 @@ export async function POST(request: Request) {
       { _id: workspaceId },
       { $addToSet: { files: file }, $set: { updatedAt: new Date() } },
     );
+    return new NextResponse(null, { status: 204 });
+  } catch (error) {
+    return databaseErrorResponse(error, "save");
+  }
+}
+
+/** Removes a file from All CSV Files and deletes its stored original contents. */
+export async function DELETE(request: Request) {
+  const session = await getTeamSession();
+  if (!session) {
+    return NextResponse.json({ error: "Sign in to delete shared CSV files." }, { status: 401 });
+  }
+
+  const fileId = new URL(request.url).searchParams.get("id") ?? "";
+  if (!/^[a-zA-Z0-9-]{1,80}$/.test(fileId)) {
+    return NextResponse.json({ error: "The file to delete is invalid." }, { status: 400 });
+  }
+
+  const workspaceId = teamWorkspaceId(session.email);
+  try {
+    const db = await getMongoDb();
+    await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).updateOne(
+      { _id: workspaceId },
+      { $pull: { files: { id: fileId } }, $set: { updatedAt: new Date() } },
+    );
+    await db.collection<{ _id: string; workspaceId: string; fileId: string }>(CHUNK_COLLECTION).deleteMany({ workspaceId, fileId });
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     return databaseErrorResponse(error, "save");

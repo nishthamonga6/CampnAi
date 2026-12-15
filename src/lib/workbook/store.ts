@@ -16,6 +16,7 @@ export interface WorkbookStore {
   listFiles(): Promise<WorkbookFileRecord[]>;
   listLocalFiles(): Promise<WorkbookFileRecord[]>;
   addFile(file: WorkbookFileRecord): Promise<void>;
+  removeFile(fileId: string): Promise<void>;
   loadChat(): Promise<ChatTurn[]>;
   loadLocalChat(): Promise<ChatTurn[]>;
   saveLocalChat(turns: ChatTurn[]): Promise<void>;
@@ -79,6 +80,10 @@ export function createBrowserStore(accountKey: string): WorkbookStore {
       const next = [file, ...files.filter((item) => item.id !== file.id)].slice(0, 200);
       await withStore("readwrite", (s) => s.put(next, filesKey));
     },
+    async removeFile(fileId) {
+      const files = await this.listFiles();
+      await withStore("readwrite", (s) => s.put(files.filter((item) => item.id !== fileId), filesKey));
+    },
     async loadChat() {
       const value = await withStore<unknown>("readonly", (s) => s.get(chatKey));
       return Array.isArray(value) ? (value as ChatTurn[]) : [];
@@ -93,26 +98,56 @@ export function createBrowserStore(accountKey: string): WorkbookStore {
   };
 }
 
-async function saveRemote(workbook: Workbook) {
-  const body = await gzipJson(workbook);
-  const response = await fetch("/api/workbook", {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      "X-Body-Encoding": "gzip",
-    },
-    body,
-  });
-  if (response.ok) return;
-  const result = (await response.json().catch(() => ({}))) as { error?: string };
-  throw new Error(result.error ?? "The team workbook could not be saved to MongoDB.");
+
+/** How long to stop calling the shared database after it was unreachable. */
+const REMOTE_RETRY_MS = 60_000;
+const REMOTE_TIMEOUT_MS = 15_000;
+
+/** The shared database could not be reached; the change was kept in this browser. */
+export class RemoteUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RemoteUnavailableError";
+  }
+}
+
+class RemoteRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "RemoteRequestError";
+  }
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  if (response.headers.get("x-body-encoding") === "gzip" && response.body) {
+    const text = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).text();
+    return JSON.parse(text);
+  }
+  return response.json();
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
-  const result = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(result.error ?? `The request to ${url} failed.`);
-  return result;
+  if (response.status === 204) return {} as T;
+  if (!response.ok) {
+    const failure = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new RemoteRequestError(failure.error ?? `The request to ${url} failed.`, response.status);
+  }
+  try {
+    return (await readJson(response)) as T;
+  } catch {
+    // Never treat an unreadable reply as empty data: that would overwrite the shared copy.
+    throw new Error("The shared workspace sent a response that could not be read. Nothing was changed; reload the page.");
+  }
+}
+
+function isUnavailable(error: unknown) {
+  if (error instanceof RemoteRequestError) return error.status >= 500;
+  // fetch rejects with TypeError on network failure, and with TimeoutError/AbortError on timeout.
+  return error instanceof TypeError || (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError"));
 }
 
 export async function uploadOriginalFile(file: File, fileId: string): Promise<void> {
@@ -137,18 +172,71 @@ export async function uploadOriginalFile(file: File, fileId: string): Promise<vo
   }
 }
 
-/** MongoDB is authoritative for the shared workbook; IndexedDB remains a backup. */
+/**
+ * MongoDB is authoritative for the shared workbook; IndexedDB keeps a copy so
+ * the page opens instantly and keeps working when MongoDB is unreachable.
+ * After a failure, remote calls are skipped for a minute instead of each
+ * waiting for the server to time out.
+ */
 export function createTeamStore(accountKey: string): WorkbookStore {
   const browserStore = createBrowserStore(accountKey);
+  let offline: { until: number; message: string } | null = null;
+  // Set while this browser holds workbook changes the shared database has not received yet.
+  const pendingKey = `pending:${accountKey}`;
+  const setPending = (value: boolean) =>
+    withStore<unknown>("readwrite", (s) => (value ? s.put(true, pendingKey) : s.delete(pendingKey)) as IDBRequest<unknown>).then(
+      () => undefined,
+      () => undefined,
+    );
+  const hasPending = () =>
+    withStore<unknown>("readonly", (s) => s.get(pendingKey)).then(
+      (value) => value === true,
+      () => false,
+    );
+
+  async function remote<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (offline && Date.now() < offline.until) throw new RemoteUnavailableError(offline.message);
+    try {
+      const result = await run(AbortSignal.timeout(REMOTE_TIMEOUT_MS));
+      offline = null;
+      return result;
+    } catch (error) {
+      if (!isUnavailable(error)) throw error;
+      const message = error instanceof RemoteRequestError
+        ? error.message
+        : "The shared workspace could not be reached. Check your connection.";
+      offline = { until: Date.now() + REMOTE_RETRY_MS, message };
+      throw new RemoteUnavailableError(message);
+    }
+  }
+
+  async function saveRemote(workbook: Workbook) {
+    const body = await gzipJson(workbook);
+    await remote((signal) =>
+      requestJson("/api/workbook", {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", "X-Body-Encoding": "gzip" },
+        body,
+        signal,
+      }),
+    );
+  }
+
   return {
     async load() {
-      const response = await fetch("/api/workbook", { cache: "no-store" });
-      const result = (await response.json().catch(() => ({}))) as {
-        workbook?: unknown;
-        error?: string;
-      };
-      if (!response.ok) {
-        throw new Error(result.error ?? "The shared workbook could not be loaded from MongoDB.");
+      const result = await remote((signal) =>
+        requestJson<{ workbook?: unknown }>("/api/workbook", { cache: "no-store", signal }),
+      );
+
+      // Changes made here while the database was unreachable are uploaded, not discarded.
+      if (await hasPending()) {
+        const local = await browserStore.load();
+        const workbook = local ? parseWorkbook(local) : null;
+        if (workbook) {
+          await saveRemote(workbook);
+          await setPending(false);
+          return workbook;
+        }
       }
 
       if (result.workbook !== null && result.workbook !== undefined) {
@@ -172,10 +260,18 @@ export function createTeamStore(accountKey: string): WorkbookStore {
     loadLocal: () => browserStore.loadLocal(),
     async save(workbook) {
       await browserStore.save(workbook);
-      await saveRemote(workbook);
+      try {
+        await saveRemote(workbook);
+      } catch (error) {
+        if (error instanceof RemoteUnavailableError) await setPending(true);
+        throw error;
+      }
+      await setPending(false);
     },
     async listFiles() {
-      const result = await requestJson<{ files?: unknown }>("/api/csv-files", { cache: "no-store" });
+      const result = await remote((signal) =>
+        requestJson<{ files?: unknown }>("/api/csv-files", { cache: "no-store", signal }),
+      );
       if (!Array.isArray(result.files)) throw new Error("MongoDB returned an invalid CSV file list.");
       const files = result.files as WorkbookFileRecord[];
       for (const file of files) await browserStore.addFile(file);
@@ -184,14 +280,26 @@ export function createTeamStore(accountKey: string): WorkbookStore {
     listLocalFiles: () => browserStore.listLocalFiles(),
     async addFile(file) {
       await browserStore.addFile(file);
-      await requestJson("/api/csv-files", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ file }),
-      });
+      await remote((signal) =>
+        requestJson("/api/csv-files", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file }),
+          signal,
+        }),
+      );
+    },
+    async removeFile(fileId) {
+      // Delete from the shared workspace first, so a failed delete never looks successful.
+      await remote((signal) =>
+        requestJson(`/api/csv-files?id=${encodeURIComponent(fileId)}`, { method: "DELETE", signal }),
+      );
+      await browserStore.removeFile(fileId);
     },
     async loadChat() {
-      const result = await requestJson<{ turns?: unknown }>("/api/ai/history", { cache: "no-store" });
+      const result = await remote((signal) =>
+        requestJson<{ turns?: unknown }>("/api/ai/history", { cache: "no-store", signal }),
+      );
       if (!Array.isArray(result.turns)) throw new Error("MongoDB returned an invalid AI history.");
       if (result.turns.length) {
         const turns = result.turns as ChatTurn[];
@@ -208,11 +316,27 @@ export function createTeamStore(accountKey: string): WorkbookStore {
     async saveChat(turns) {
       const latest = turns.slice(-40);
       await browserStore.saveChat(latest);
-      await requestJson("/api/ai/history", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ turns: latest }),
-      });
+      await remote((signal) =>
+        requestJson("/api/ai/history", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ turns: latest }),
+          signal,
+        }),
+      );
     },
   };
+}
+
+/** Downloads the original contents of an uploaded file from the shared workspace. */
+export async function downloadOriginalFile(fileId: string): Promise<Blob> {
+  const response = await fetch(`/api/csv-files/content?id=${encodeURIComponent(fileId)}`, { cache: "no-store" });
+  if (!response.ok) {
+    const failure = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(failure.error ?? "The original file could not be downloaded.");
+  }
+  if (response.headers.get("x-body-encoding") === "gzip" && response.body) {
+    return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).blob();
+  }
+  return response.blob();
 }

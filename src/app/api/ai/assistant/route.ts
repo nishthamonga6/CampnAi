@@ -30,13 +30,27 @@ const REQUEST_TIMEOUT_MS = 120_000;
 const TIME_BUDGET_MS = 240_000;
 const PREVIEW_ROWS = 25;
 const PREVIEW_COLS = 26;
+const GEMINI_RETRY_DELAYS_MS = [1_000, 2_500, 5_000];
+const MAX_QUOTA_WAIT_MS = 60_000;
+
+/** Reads the wait Google suggests in a 429 reply (google.rpc.RetryInfo), in milliseconds. */
+function geminiRetryDelayMs(body: unknown): number | null {
+  const details = isRecord(body) && isRecord(body.error) && Array.isArray(body.error.details) ? body.error.details : [];
+  for (const detail of details) {
+    if (isRecord(detail) && typeof detail.retryDelay === "string") {
+      const seconds = Number.parseFloat(detail.retryDelay);
+      if (Number.isFinite(seconds)) return Math.ceil(seconds * 1000) + 250;
+    }
+  }
+  return null;
+}
 
 const SYSTEM_PROMPT = `You are CampnAi, the AI assistant built into the team's spreadsheet workspace. You combine a capable general assistant with hands-on control of the user's workbook through tools.
 
 How to work:
 - Work out what the user actually wants and do it with the tools, rather than explaining how they could do it themselves. Combine tools in a sensible order for multi-step requests, and check the tool results.
 - Answer general, business, writing, email-drafting and analysis questions directly. Use the workbook only when it is relevant.
-- For data questions, read the data with read_range or find_rows; never invent figures, rows or results.
+- For data questions, read the data with read_range or find_rows; never invent figures, rows or results. Show amounts with the currency of the cells' number format; if the cells have no currency format, give plain numbers without a currency symbol. When you add a currency format and the data does not say which currency, use Indian rupees (₹).
 - When an instruction is general ("make this look professional"), choose a tasteful, consistent result yourself: a clear header, readable widths, sensible number and date formats, light borders or alternating rows, frozen header. Ask a question only when essential information is missing and no reasonable default exists.
 - Keep existing data unless the user asks to change or remove it. Tools refuse to discard data; if one does, explain and ask before retrying with the override.
 - The user may attach a reference: a spreadsheet (call analyze_reference_format with source "reference", then apply_template or the formatting tools), or a screenshot (read the layout, colors, fonts and formats from the image and reproduce them with the formatting tools). Say which properties could not be reproduced.
@@ -114,7 +128,7 @@ function geminiStatusError(status: number) {
     return "Google Gemini could not find the configured model. Check GEMINI_MODEL.";
   }
   if (status === 429) {
-    return "Google Gemini quota is unavailable. Check your Google AI Studio quota and billing, then retry.";
+    return "The Google Gemini API key has reached its usage limit. Free-tier keys allow only a few requests per minute and per day: wait a minute and retry, or turn on billing for the key in Google AI Studio.";
   }
   if (status >= 500) {
     return `Google Gemini is temporarily unavailable (HTTP ${status}). Please retry.`;
@@ -241,27 +255,50 @@ async function runGeminiAssistant({
         break;
       }
 
-      let response: Response;
-      try {
-        response = await fetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            contents,
-            tools: [{ functionDeclarations }],
-            generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS },
-          }),
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-          cache: "no-store",
-        });
-      } catch (error) {
-        const timedOut = error instanceof Error && error.name === "TimeoutError";
-        throw new GeminiAssistantError(
-          timedOut ? "Google Gemini took too long to respond. Please retry." : "Could not connect to Google Gemini. Check the server connection and try again.",
-          502,
-        );
+      const requestBody = JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents,
+        tools: [{ functionDeclarations }],
+        generationConfig: { maxOutputTokens: MAX_OUTPUT_TOKENS },
+      });
+      let response: Response | null = null;
+      // Gemini often answers 429/5xx when briefly overloaded; retry a few times before giving up.
+      for (let attempt = 0; ; attempt++) {
+        let networkError: unknown = null;
+        try {
+          response = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+            body: requestBody,
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+            cache: "no-store",
+          });
+        } catch (error) {
+          networkError = error;
+        }
+        const retriable = networkError
+          ? !(networkError instanceof Error && networkError.name === "TimeoutError")
+          : response!.status === 429 || response!.status >= 500;
+        let delay: number | undefined = GEMINI_RETRY_DELAYS_MS[attempt];
+        if (retriable && delay !== undefined && response?.status === 429) {
+          // A quota reply says how long to wait ("retryDelay": "12s"); honour it when short.
+          const suggested = await response.clone().json().then(geminiRetryDelayMs, () => null);
+          if (suggested !== null) delay = suggested <= MAX_QUOTA_WAIT_MS ? Math.max(delay, suggested) : undefined;
+        }
+        if (!retriable || delay === undefined || Date.now() - started + delay > TIME_BUDGET_MS) {
+          if (networkError) {
+            const timedOut = networkError instanceof Error && networkError.name === "TimeoutError";
+            throw new GeminiAssistantError(
+              timedOut ? "Google Gemini took too long to respond. Please retry." : "Could not connect to Google Gemini. Check the server connection and try again.",
+              502,
+            );
+          }
+          break;
+        }
+        await response?.body?.cancel().catch(() => {});
+        await new Promise((resolve) => setTimeout(resolve, delay + Math.random() * 250));
       }
+      if (!response) throw new GeminiAssistantError("Could not connect to Google Gemini. Please retry.", 502);
 
       if (!response.ok) {
         console.error("[ai/assistant] Gemini API error", { status: response.status });
@@ -293,10 +330,11 @@ async function runGeminiAssistant({
       }
 
       contents.push({ role: "model", parts });
+      // Gemini splits one reply across several text parts, sometimes mid-sentence: join them as-is.
       const text = parts
-        .filter((part) => typeof part.text === "string")
+        .filter((part) => typeof part.text === "string" && part.thought !== true)
         .map((part) => part.text as string)
-        .join("\n")
+        .join("")
         .trim();
       const calls: GeminiToolCall[] = parts.flatMap((part) => {
         if (!isRecord(part.functionCall) || typeof part.functionCall.name !== "string") return [];

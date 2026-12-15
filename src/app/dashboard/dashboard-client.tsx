@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { parseA1, rangeToA1 } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
-import { uploadOriginalFile } from "@/lib/workbook/store";
+import { downloadOriginalFile, uploadOriginalFile } from "@/lib/workbook/store";
 import type { WorkbookFileRecord } from "@/lib/workbook/types";
 import { AssistantPanel } from "./assistant-panel";
 import { selectionRange, type GridSelection } from "./sheet-grid";
@@ -42,6 +42,7 @@ export default function DashboardClient({
   const [isLoading, setIsLoading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
 
   const workbook = book.workbook;
@@ -124,8 +125,8 @@ export default function DashboardClient({
         setFileError(error instanceof Error ? error.message : "The local file list could not be loaded.");
       }
       setNotice(
-        `Imported ${file.name} into this browser only. ${workbookSyncError} ${
-          fileSyncError ? `The original file has not been synced: ${fileSyncError}` : ""
+        `Imported ${file.name} into this browser only. ${workbookSyncError}${
+          fileSyncError && fileSyncError !== workbookSyncError ? ` The file listing has not been synced: ${fileSyncError}` : ""
         }`,
       );
       return;
@@ -196,6 +197,29 @@ export default function DashboardClient({
     void importFile(event.dataTransfer.files[0]);
   }
 
+  async function deleteFile(file: WorkbookFileRecord) {
+    if (book.preview || aiBusy) {
+      setNotice("Finish the current AI change before deleting files.");
+      return;
+    }
+    const sheetIds = file.sheetIds.filter((id) => workbook?.sheets.some((item) => item.id === id));
+    const sheetNote = sheetIds.length ? ` Its ${sheetIds.length === 1 ? "sheet" : `${sheetIds.length} sheets`} will be removed from the workbook too.` : "";
+    if (!window.confirm(`Delete ${file.name}?${sheetNote} This cannot be undone for teammates.`)) return;
+    setDeletingFileId(file.id);
+    try {
+      // Remove the shared record first; the sheets go only if that worked.
+      await book.store.removeFile(file.id);
+      setFiles((current) => current.filter((item) => item.id !== file.id));
+      if (sheetIds.length) book.removeSheets(sheetIds);
+      setFileError("");
+      setNotice(`Deleted ${file.name}.`);
+    } catch (error) {
+      setNotice(`Could not delete ${file.name}: ${error instanceof Error ? error.message : "the shared workspace did not respond."}`);
+    } finally {
+      setDeletingFileId(null);
+    }
+  }
+
   function selectFile(file: WorkbookFileRecord) {
     if (book.preview || aiBusy) {
       setNotice("Finish the current AI change before switching files.");
@@ -203,11 +227,34 @@ export default function DashboardClient({
     }
     const target = file.sheetIds.find((id) => workbook?.sheets.some((item) => item.id === id));
     if (!target) {
-      setNotice(`${file.name} is listed, but its sheet is missing from the shared workbook.`);
+      void restoreFile(file);
       return;
     }
     book.setActiveSheet(target);
     setNotice("");
+  }
+
+  /** Rebuilds the sheets of a listed file from its saved original when they are missing from the workbook. */
+  async function restoreFile(file: WorkbookFileRecord) {
+    setIsLoading(true);
+    setNotice(`Restoring ${file.name} from the shared workspace…`);
+    try {
+      const blob = await downloadOriginalFile(file.id);
+      const sheets = await readSpreadsheetFile(new File([blob], file.name, { type: blob.type }));
+      // Reuse the ids in the file record so the listing points at the restored sheets.
+      const restored = sheets.map((sheet, index) => ({ ...sheet, id: file.sheetIds[index] ?? sheet.id }));
+      const result = book.addSheets(restored);
+      if (!result.workbook) throw new Error("The workbook is still loading.");
+      setNotice(`Restored ${file.name} from its saved original.`);
+    } catch (error) {
+      setNotice(
+        `${file.name} is listed, but its sheet could not be restored: ${
+          error instanceof Error ? error.message : "the saved original is unavailable."
+        } Delete it from All CSV Files and upload it again.`,
+      );
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   async function signOut() {
@@ -303,16 +350,27 @@ export default function DashboardClient({
             <div className="sidebar-file-list" id="csv-file-list">
               {files.length ? (
                 files.map((file) => (
-                  <button
-                    className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
-                    key={file.id}
-                    type="button"
-                    title={file.name}
-                    onClick={() => selectFile(file)}
-                  >
-                    <FileIcon />
-                    <span>{file.name}</span>
-                  </button>
+                  <div className="sidebar-file-row" key={file.id}>
+                    <button
+                      className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
+                      type="button"
+                      title={file.name}
+                      onClick={() => selectFile(file)}
+                    >
+                      <FileIcon />
+                      <span>{file.name}</span>
+                    </button>
+                    <button
+                      className="sidebar-file-delete"
+                      type="button"
+                      title={`Delete ${file.name}`}
+                      aria-label={`Delete ${file.name}`}
+                      disabled={deletingFileId !== null}
+                      onClick={() => void deleteFile(file)}
+                    >
+                      <TrashIcon />
+                    </button>
+                  </div>
                 ))
               ) : (
                 <p className="sidebar-files-empty">Uploaded files will appear here.</p>
@@ -428,7 +486,7 @@ export default function DashboardClient({
             </div>
             <p className="privacy-note">
               <LockIcon />
-              With MongoDB configured, your file and sheet data are shared with the team. Claude receives workbook context only when you ask.
+              With MongoDB configured, your file and sheet data are shared with the team. The AI assistant receives workbook context only when you ask.
             </p>
           </section>
 
@@ -585,7 +643,7 @@ export default function DashboardClient({
             <section className="workspace-card"><p className="empty-results">Loading your workbook…</p></section>
           )}
           <p className="dashboard-footnote">
-            When MongoDB is configured, workbook data, uploaded files, and AI history sync across the team.
+            When MongoDB is configured, workbook data and uploaded files sync across the team; each visit starts a new AI chat.
             CSV exports contain raw values; use Excel (.xlsx) to preserve formatting and formulas.
           </p>
         </section>
@@ -640,6 +698,14 @@ function FileIcon() {
     <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M5.2 2.8h6.2l3.4 3.4v10.9H5.2V2.8Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
       <path d="M11.2 3v3.6h3.4M7.6 10h4.8M7.6 13h4.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M3.8 5.6h12.4M8 5.6V3.8h4v1.8M5.4 5.6l.7 10.6h7.8l.7-10.6M8.4 8.6v5M11.6 8.6v5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

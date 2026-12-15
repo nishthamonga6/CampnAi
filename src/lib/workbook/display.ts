@@ -5,7 +5,7 @@
 import { colToLetters, lettersToCol, parseRange, rangeContains, type RangeRef } from "./address.ts";
 import { createCalculator, isFormulaError, translateFormula, type FormulaValue } from "./formula.ts";
 import { cellText, getCell, usedRange } from "./model.ts";
-import { formatCellValue } from "./numfmt.ts";
+import { formatCellValue, parseDateString, parseNumberString } from "./numfmt.ts";
 import type { CellStyle, CellValue, Condition, ConditionalRule, Sheet, Workbook } from "./types.ts";
 
 export type CellDisplay = {
@@ -29,10 +29,16 @@ function toComparable(value: FormulaValue): number | string | null {
   return value;
 }
 
+/**
+ * Reads numbers, numbers written as text ("1,200", "₹500") and dates written as
+ * text ("2026-02-10", "10 Feb 2026") so comparisons work on imported CSV data,
+ * where dates stay text. Dates become Excel serial numbers, like real date cells.
+ */
 function asNumber(value: FormulaValue | string | number | undefined): number | null {
   if (typeof value === "number") return value;
-  if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) return Number(value);
-  return null;
+  if (typeof value !== "string" || value.trim() === "") return null;
+  if (Number.isFinite(Number(value))) return Number(value);
+  return parseDateString(value) ?? parseNumberString(value);
 }
 
 export function testCondition(

@@ -232,6 +232,29 @@ function ensureSize(range: RangeRef) {
   }
 }
 
+/** Picks the value column for a summary when none was given: one named in the label, else the first numeric column. */
+function summaryValueColumn(source: Sheet, headerRow: number, groupCol: number, label: string | undefined): number {
+  const used = usedRange(source);
+  if (!used) return -1;
+  const wanted = (label ?? "").toLowerCase();
+  let firstNumeric = -1;
+  for (let col = used.c1; col <= used.c2; col++) {
+    if (col === groupCol) continue;
+    const header = cellText(getCell(source, headerRow - 1, col)?.v).trim().toLowerCase();
+    if (header && wanted.includes(header)) return col;
+    if (firstNumeric < 0) {
+      for (let row = headerRow; row <= Math.min(used.r2, headerRow + 20); row++) {
+        const value = getCell(source, row, col)?.v;
+        if (typeof value === "number" && !isDateFormat(getCell(source, row, col)?.s?.numFmt ?? source.columnStyles[colToLetters(col)]?.numFmt)) {
+          firstNumeric = col;
+          break;
+        }
+      }
+    }
+  }
+  return firstNumeric;
+}
+
 function quoteSheet(name: string) {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`;
 }
@@ -1827,10 +1850,20 @@ const HANDLERS: Record<string, Handler> = {
       .map((a) => {
         const fn = String(a.function ?? "sum").toLowerCase();
         if (!["sum", "count", "average", "min", "max"].includes(fn)) throw new OperationError(`Unsupported aggregate "${fn}".`);
-        const column = String(a.column ?? groupInput);
+        const label = typeof a.label === "string" ? a.label : undefined;
+        if (a.column === undefined || a.column === null || a.column === "") {
+          // Counting needs no value column. For other functions, never fall back to the
+          // grouping column (summing text gives 0): use the column the label names, else
+          // the first numeric column.
+          if (fn === "count") return { fn, col: groupCol, label };
+          const col = summaryValueColumn(source, headerRow, groupCol, label);
+          if (col < 0) throw new OperationError(`Say which column to ${fn === "average" ? "average" : fn === "sum" ? "add up" : `take the ${fn} of`} (the "column" of the aggregate).`);
+          return { fn, col, label };
+        }
+        const column = String(a.column);
         const col = resolveColumn(source, column, headerRow);
         if (col < 0) throw new OperationError(`Column "${column}" was not found.`);
-        return { fn, col, label: typeof a.label === "string" ? a.label : undefined };
+        return { fn, col, label };
       });
     if (!aggregates.length) aggregates.push({ fn: "count", col: groupCol, label: "Count" });
 
