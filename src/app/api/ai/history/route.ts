@@ -37,6 +37,7 @@ function parseTurns(value: unknown): ChatTurn[] | null {
       turn.status !== "applied" &&
       turn.status !== "preview" &&
       turn.status !== "failed" &&
+      turn.status !== "undone" &&
       turn.status !== "none"
     ) {
       return null;

@@ -2662,3 +2662,24 @@ h1 {
     width: 100%;
   }
 }
+
+.chat-undo-button {
+  margin-top: 8px;
+  padding: 5px 10px;
+  border: 1px solid #c9d3e0;
+  border-radius: 7px;
+  color: #2c3e57;
+  background: #fff;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.chat-undo-button:hover:not(:disabled) {
+  background: #f1f4f8;
+}
+
+.chat-undo-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}

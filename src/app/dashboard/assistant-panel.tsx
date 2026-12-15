@@ -7,7 +7,7 @@ import { buildCsvContext } from "@/lib/csv-context";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, usedRange } from "@/lib/workbook/model";
 import { OperationError, type RecordedOperation } from "@/lib/workbook/operations";
-import type { WorkbookStore } from "@/lib/workbook/store";
+import type { ChatTurn, WorkbookStore } from "@/lib/workbook/store";
 import type { Sheet, Workbook } from "@/lib/workbook/types";
 import { gzipJson, prepareImage, readSpreadsheetFile } from "./workbook-io";
 
@@ -17,7 +17,9 @@ type ChatEntry = {
   role: "user" | "assistant";
   content: string;
   changes?: string[];
-  status?: "applied" | "preview" | "failed" | "none";
+  status?: "applied" | "preview" | "failed" | "undone" | "none";
+  /** The workbook right after these changes, so Undo is offered only while nothing else changed. */
+  after?: Workbook;
 };
 
 type Attachment =
@@ -35,6 +37,11 @@ function trimReference(sheet: Sheet): Sheet {
   return { ...sheet, cells };
 }
 
+/** Chat entries as stored: without the workbook copies kept for Undo. */
+function toTurns(entries: ChatEntry[]): ChatTurn[] {
+  return entries.map((entry) => ({ role: entry.role, content: entry.content, changes: entry.changes, status: entry.status }));
+}
+
 /** Last completed user/assistant pairs, within the server's history limits. */
 function historyFor(entries: ChatEntry[]) {
   const pairs: Array<{ role: "user" | "assistant"; content: string }> = [];
@@ -43,7 +50,7 @@ function historyFor(entries: ChatEntry[]) {
     const assistant = entries[i + 1];
     if (user.role !== "user" || assistant.role !== "assistant") continue;
     const changeNote = assistant.changes?.length
-      ? `\n\n[Changes ${assistant.status === "applied" ? "applied" : assistant.status === "preview" ? "awaiting the user's confirmation" : "not applied"}: ${assistant.changes.join("; ")}]`
+      ? `\n\n[Changes ${assistant.status === "applied" ? "applied" : assistant.status === "undone" ? "applied, then undone by the user" : assistant.status === "preview" ? "awaiting the user's confirmation" : "not applied"}: ${assistant.changes.join("; ")}]`
       : "";
     pairs.push({ role: "user", content: user.content.slice(0, 1200) }, { role: "assistant", content: `${assistant.content}${changeNote}`.slice(0, 12_000) });
     i++;
@@ -71,7 +78,7 @@ export function AssistantPanel({
   previewPending: boolean;
   store: WorkbookStore;
   onSendingChange: (sending: boolean) => void;
-  applyConfirmed: (operations: RecordedOperation[], now: string) => { previewing: boolean };
+  applyConfirmed: (operations: RecordedOperation[], now: string) => Workbook | null;
   undo: (steps?: number) => number;
   exportFile: (format: "xlsx" | "csv", sheetId?: string) => Promise<void>;
   icons: { sparkle: ReactNode; send: ReactNode; lock: ReactNode };
@@ -101,14 +108,14 @@ export function AssistantPanel({
     historySaveTimer.current = setTimeout(() => {
       if (historyOffline) {
         store
-          .saveLocalChat(entries)
+          .saveLocalChat(toTurns(entries))
           .catch((error: unknown) => {
             setHistoryError(error instanceof Error ? error.message : "AI history could not be saved in this browser.");
           });
         return;
       }
       store
-        .saveChat(entries)
+        .saveChat(toTurns(entries))
         .then(() => setHistoryError(""))
         .catch((error: unknown) => {
           setHistoryOffline(true);
@@ -165,6 +172,11 @@ export function AssistantPanel({
     const result = (await response.json().catch(() => ({}))) as { answer?: string; error?: string };
     if (!response.ok || !result.answer) throw new Error(result.error ?? "The AI assistant could not answer. Try again.");
     return result.answer;
+  }
+
+  function undoEntry(index: number) {
+    if (!undo(1)) return;
+    setEntries((current) => current.map((entry, i) => (i === index ? { ...entry, status: "undone", after: undefined } : entry)));
   }
 
   function newChat() {
@@ -241,11 +253,12 @@ export function AssistantPanel({
       const operations = result.operations ?? [];
       const changes: string[] = [];
       let status: ChatEntry["status"] = "none";
+      let after: Workbook | undefined;
       const changing = operations.filter((op) => !op.clientAction);
       if (changing.length) {
         try {
-          const { previewing } = applyConfirmed(changing, result.now ?? new Date().toISOString());
-          status = previewing ? "preview" : "applied";
+          after = applyConfirmed(changing, result.now ?? new Date().toISOString()) ?? undefined;
+          status = "applied";
           changes.push(...changing.map((op) => op.summary));
         } catch (e) {
           status = "failed";
@@ -266,7 +279,7 @@ export function AssistantPanel({
           }
         }
       }
-      setEntries((current) => [...current, { role: "assistant", content: result.answer ?? "", changes, status }]);
+      setEntries((current) => [...current, { role: "assistant", content: result.answer ?? "", changes, status, after }]);
       setAttachment(null);
     } catch (e) {
       fail(e instanceof Error && !supportsWorkbookTools ? e.message : "Could not reach the AI assistant. Check your connection and try again.");
@@ -353,13 +366,26 @@ export function AssistantPanel({
                   {!!entry.changes?.length && (
                     <div className={`chat-changes status-${entry.status}`}>
                       <strong>
-                        {entry.status === "preview" ? "Proposed changes (review them above the sheet)" : entry.status === "failed" ? "Changes not applied" : "Changes"}
+                        {entry.status === "preview"
+                          ? "Proposed changes (review them above the sheet)"
+                          : entry.status === "failed"
+                            ? "Changes not applied"
+                            : entry.status === "undone"
+                              ? "Changes undone"
+                              : entry.status === "applied"
+                                ? "Changes applied to the sheet"
+                                : "Changes"}
                       </strong>
                       <ul>
                         {entry.changes.map((change, i) => (
                           <li key={i}>{change}</li>
                         ))}
                       </ul>
+                      {entry.status === "applied" && entry.after && entry.after === workbook && (
+                        <button type="button" className="chat-undo-button" disabled={sending} onClick={() => undoEntry(index)}>
+                          Undo these changes
+                        </button>
+                      )}
                     </div>
                   )}
                 </>

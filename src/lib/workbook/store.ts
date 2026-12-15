@@ -6,7 +6,7 @@ export type ChatTurn = {
   role: "user" | "assistant";
   content: string;
   changes?: string[];
-  status?: "applied" | "preview" | "failed" | "none";
+  status?: "applied" | "preview" | "failed" | "undone" | "none";
 };
 
 export interface WorkbookStore {

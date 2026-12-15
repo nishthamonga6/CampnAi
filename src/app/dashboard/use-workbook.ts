@@ -185,22 +185,18 @@ export function useWorkbook(accountKey: string) {
   }, []);
 
   /**
-   * Replays operations the server confirmed. Structural changes become a
-   * preview; others are kept immediately (and can be undone).
+   * Replays operations the server confirmed and keeps them straight away;
+   * the chat offers an Undo button for them. Returns the new workbook.
    */
   const applyConfirmed = useCallback(
-    (operations: RecordedOperation[], now: string): { previewing: boolean } => {
+    (operations: RecordedOperation[], now: string): Workbook | null => {
       const base = history.present;
       if (!base) throw new OperationError("The workbook is still loading.");
       const changing = operations.filter((op) => !op.clientAction);
-      if (!changing.length) return { previewing: false };
+      if (!changing.length) return null;
       const proposed = replayOperations(base, changing, now);
-      if (changing.some((op) => op.structural)) {
-        setPreview({ proposed, base, operations: changing });
-        return { previewing: true };
-      }
       commit(proposed);
-      return { previewing: false };
+      return proposed;
     },
     [commit, history.present],
   );
