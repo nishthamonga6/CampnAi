@@ -2281,30 +2281,51 @@ h1 {
 .sidebar-files {
   display: flex;
   min-height: 0;
-  flex: 1;
   flex-direction: column;
+  flex: 0 0 auto;
   margin-top: 24px;
 }
 
-.sidebar-files-heading {
+.sidebar-files-toggle {
   display: flex;
+  width: 100%;
+  min-height: 38px;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 9px 10px;
-}
-
-.sidebar-files-heading h2 {
-  margin: 0;
-  color: #647087;
+  gap: 9px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  color: #59667b;
+  background: transparent;
+  cursor: pointer;
   font-size: 11px;
   font-weight: 700;
+  text-align: left;
 }
 
-.sidebar-files-heading > span {
+.sidebar-files-toggle:hover,
+.sidebar-files-toggle[aria-expanded="true"] {
+  color: #075fd0;
+  background: #eff5ff;
+}
+
+.sidebar-files-toggle > svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.sidebar-files-toggle > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-files-count {
   display: grid;
   min-width: 20px;
   height: 20px;
+  margin-left: auto;
   place-items: center;
   border-radius: 10px;
   color: #58708f;
@@ -2313,8 +2334,20 @@ h1 {
   font-weight: 700;
 }
 
+.sidebar-files-toggle .sidebar-chevron {
+  margin-left: 0;
+  transition: transform 0.15s ease;
+}
+
+.sidebar-files-toggle .sidebar-chevron.is-expanded {
+  transform: rotate(180deg);
+}
+
 .sidebar-file-list {
   min-height: 0;
+  max-height: min(42vh, 360px);
+  margin-top: 5px;
+  overflow: auto;
   overflow: auto;
 }
 
@@ -2510,10 +2543,6 @@ h1 {
     min-width: 180px;
     max-height: 150px;
     margin: 0;
-  }
-
-  .sidebar-files-heading {
-    padding-bottom: 5px;
   }
 
   .sidebar-file-list {

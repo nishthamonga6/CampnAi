@@ -40,7 +40,7 @@ export function describeClaudeError(error: unknown): { message: string; status: 
     console.error("[claude] API error", { status, requestId: error.requestID });
     let message: string;
     if (status === 400 && /credit balance/i.test(error.message)) {
-      message = "The Claude account has no API credits. Add credits at platform.claude.com → Plans & Billing, then retry.";
+      message = "The Anthropic API account has no credits. A Claude.ai subscription does not include API usage; add API credits at platform.claude.com → Plans & Billing, then retry.";
     } else if (status === 401 || status === 403) {
       message = `${name} rejected the API key (HTTP ${status}). Check ANTHROPIC_API_KEY.`;
     } else if (status === 404) {

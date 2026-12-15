@@ -13,7 +13,7 @@ export type TeamWorkspaceDocument = {
 
 export class MongoConfigurationError extends Error {
   constructor() {
-    super("MongoDB is not configured. Set MONGODB_URI on the server.");
+    super("MongoDB is not configured. Add MONGODB_URI to the server environment, then redeploy. MONGODB_DB defaults to campnai.");
     this.name = "MongoConfigurationError";
   }
 }

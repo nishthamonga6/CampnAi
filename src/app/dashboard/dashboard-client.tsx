@@ -35,6 +35,7 @@ export default function DashboardClient({
     value: START,
   });
   const [files, setFiles] = useState<WorkbookFileRecord[]>([]);
+  const [filesExpanded, setFilesExpanded] = useState(false);
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState("");
   const [fileError, setFileError] = useState("");
@@ -284,33 +285,44 @@ export default function DashboardClient({
           <GridIcon />
           <span>Upload &amp; Search</span>
         </a>
-        <section className="sidebar-files" aria-labelledby="csv-files-heading">
-          <div className="sidebar-files-heading">
-            <h2 id="csv-files-heading">All CSV Files</h2>
-            <span>{files.length}</span>
-          </div>
-          <div className="sidebar-file-list">
-            {files.length ? (
-              files.map((file) => (
-                <button
-                  className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
-                  key={file.id}
-                  type="button"
-                  title={file.name}
-                  onClick={() => selectFile(file)}
-                >
-                  <FileIcon />
-                  <span>{file.name}</span>
-                </button>
-              ))
-            ) : (
-              <p className="sidebar-files-empty">Uploaded files will appear here.</p>
-            )}
-          </div>
-          <button type="button" className="sidebar-upload-button" onClick={() => fileInput.current?.click()}>
-            <UploadIcon />
-            Upload a file
+        <section className="sidebar-files">
+          <button
+            className="sidebar-files-toggle"
+            id="csv-files-heading"
+            type="button"
+            aria-expanded={filesExpanded}
+            aria-controls="csv-file-list"
+            onClick={() => setFilesExpanded((expanded) => !expanded)}
+          >
+            <FolderIcon />
+            <span>All CSV Files</span>
+            <span className="sidebar-files-count">{files.length}</span>
+            <ChevronIcon expanded={filesExpanded} />
           </button>
+          {filesExpanded && (
+            <div className="sidebar-file-list" id="csv-file-list">
+              {files.length ? (
+                files.map((file) => (
+                  <button
+                    className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
+                    key={file.id}
+                    type="button"
+                    title={file.name}
+                    onClick={() => selectFile(file)}
+                  >
+                    <FileIcon />
+                    <span>{file.name}</span>
+                  </button>
+                ))
+              ) : (
+                <p className="sidebar-files-empty">Uploaded files will appear here.</p>
+              )}
+              <button type="button" className="sidebar-upload-button" onClick={() => fileInput.current?.click()}>
+                <UploadIcon />
+                Upload a file
+              </button>
+            </div>
+          )}
         </section>
         <div className="sidebar-bottom">
           <div className="user-chip">
@@ -625,6 +637,23 @@ function FileIcon() {
     <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M5.2 2.8h6.2l3.4 3.4v10.9H5.2V2.8Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
       <path d="M11.2 3v3.6h3.4M7.6 10h4.8M7.6 13h4.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function FolderIcon() {
+  return (
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M2.8 5.2c0-.8.6-1.4 1.4-1.4h4l1.6 1.7h6c.8 0 1.4.6 1.4 1.4v7.9c0 .8-.6 1.4-1.4 1.4H4.2c-.8 0-1.4-.6-1.4-1.4V5.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M3.3 7h13.4" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+function ChevronIcon({ expanded }: { expanded: boolean }) {
+  return (
+    <svg className={`sidebar-chevron${expanded ? " is-expanded" : ""}`} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
