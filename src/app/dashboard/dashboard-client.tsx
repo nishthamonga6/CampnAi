@@ -369,8 +369,13 @@ export default function DashboardClient({
       activeSheetId: sheets.some((item) => item.id === committed.activeSheetId) ? committed.activeSheetId : sheets[0].id,
     };
     try {
-      await downloadXlsx(fileWorkbook, `${baseName}-updated`);
-      setNotice(`Downloaded ${baseName}-updated.xlsx with its current sheet data, formulas, and formatting.`);
+      if (file.kind === "csv") {
+        await downloadCsv(fileWorkbook, sheets[0]);
+        setNotice(`Downloaded ${baseName}.csv with its current data. CSV does not include formatting.`);
+      } else {
+        await downloadXlsx(fileWorkbook, `${baseName}-updated`);
+        setNotice(`Downloaded ${baseName}-updated.xlsx with its current sheet data, formulas, and formatting.`);
+      }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : `Could not download the updated ${file.name}.`);
     }
@@ -406,35 +411,38 @@ export default function DashboardClient({
             <div className="sidebar-file-list" id="csv-file-list">
               {files.length ? (
                 files.map((file) => (
-                  <div className="sidebar-file-row" key={file.id}>
-                    <button
-                      className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
-                      type="button"
-                      title={file.name}
-                      onClick={() => selectFile(file)}
-                    >
-                      <FileIcon />
-                      <span>{file.name}</span>
-                    </button>
+                  <div className="sidebar-file-entry" key={file.id}>
+                    <div className="sidebar-file-row">
+                      <button
+                        className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
+                        type="button"
+                        title={file.name}
+                        onClick={() => selectFile(file)}
+                      >
+                        <FileIcon />
+                        <span>{file.name}</span>
+                      </button>
+                      <button
+                        className="sidebar-file-delete"
+                        type="button"
+                        title={`Delete ${file.name}`}
+                        aria-label={`Delete ${file.name}`}
+                        disabled={deletingFileId !== null}
+                        onClick={() => void deleteFile(file)}
+                      >
+                        <TrashIcon />
+                      </button>
+                    </div>
                     <button
                       className="sidebar-file-download"
                       type="button"
-                      title={`Download updated ${file.name} as Excel`}
-                      aria-label={`Download updated ${file.name} as Excel`}
+                      title={`Download updated ${file.name}`}
+                      aria-label={`Download updated ${file.name}`}
                       disabled={!canDownload || deletingFileId !== null}
                       onClick={() => void downloadFileWorkbook(file)}
                     >
                       <DownloadIcon />
-                    </button>
-                    <button
-                      className="sidebar-file-delete"
-                      type="button"
-                      title={`Delete ${file.name}`}
-                      aria-label={`Delete ${file.name}`}
-                      disabled={deletingFileId !== null}
-                      onClick={() => void deleteFile(file)}
-                    >
-                      <TrashIcon />
+                      <span>{file.kind === "csv" ? "Download updated CSV" : "Download updated Excel"}</span>
                     </button>
                   </div>
                 ))

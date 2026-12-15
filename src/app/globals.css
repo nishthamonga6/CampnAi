@@ -2454,7 +2454,6 @@ h1 {
   flex: 1;
 }
 
-.sidebar-file-download,
 .sidebar-file-delete {
   display: inline-flex;
   width: 28px;
@@ -2470,22 +2469,53 @@ h1 {
   opacity: 0.55;
 }
 
-.sidebar-file-download svg,
 .sidebar-file-delete svg {
   width: 15px;
   height: 15px;
 }
 
 .sidebar-file-row:hover .sidebar-file-delete,
-.sidebar-file-delete:focus-visible,
-.sidebar-file-row:hover .sidebar-file-download,
-.sidebar-file-download:focus-visible {
+.sidebar-file-delete:focus-visible {
   opacity: 1;
 }
 
-.sidebar-file-download:hover {
+.sidebar-file-entry {
+  margin-bottom: 7px;
+}
+
+.sidebar-file-download {
+  display: flex;
+  width: calc(100% - 25px);
+  min-height: 31px;
+  align-items: center;
+  gap: 7px;
+  margin: 3px 0 0 25px;
+  padding: 0 9px;
+  border: 1px solid #d5e4f7;
+  border-radius: 7px;
   color: #075fd0;
-  background: #e7f0ff;
+  background: #f5f9ff;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 650;
+  text-align: left;
+}
+
+.sidebar-file-download span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-file-download svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.sidebar-file-download:hover:not(:disabled) {
+  border-color: #9dc5f7;
+  background: #eaf3ff;
 }
 
 .sidebar-file-download:disabled {
