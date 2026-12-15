@@ -1666,3 +1666,606 @@ h1 {
     text-align: left;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Sheets workspace                                                    */
+
+.dashboard-content.wide {
+  width: min(1680px, 100%);
+}
+
+.upload-card.compact {
+  padding: 14px 16px;
+}
+
+.drop-zone.slim {
+  min-height: 0;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 12px 16px;
+}
+
+.drop-zone.slim .drop-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.drop-zone.slim .drop-title {
+  margin: 0;
+}
+
+.drop-zone.slim .drop-hint {
+  margin: 3px 0 0;
+}
+
+.workspace-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 18px;
+  align-items: start;
+}
+
+@media (min-width: 1500px) {
+  .workspace-split {
+    grid-template-columns: minmax(0, 1fr) 400px;
+  }
+
+  .workspace-split .ai-assistant {
+    position: sticky;
+    top: 16px;
+  }
+
+  .workspace-split .ai-assistant .chat-messages {
+    max-height: calc(100vh - 430px);
+    min-height: 240px;
+  }
+}
+
+.workbook-card {
+  padding: 18px 18px 12px;
+}
+
+.workbook-heading {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.workbook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.search-box.compact {
+  width: 190px;
+  min-height: 32px;
+}
+
+.save-state {
+  font-weight: 650;
+}
+
+.save-saved,
+.save-idle {
+  color: #318254;
+}
+
+.save-saving {
+  color: #8a94a5;
+}
+
+.save-error {
+  color: #c62828;
+}
+
+.preview-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+  padding: 11px 14px;
+  border: 1px solid #f3d38b;
+  border-radius: 9px;
+  color: #5b4300;
+  background: #fff8e6;
+  font-size: 11px;
+}
+
+.preview-banner ul {
+  margin: 5px 0 0;
+  padding-left: 17px;
+  line-height: 1.55;
+}
+
+.preview-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.preview-actions .browse-button {
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.sheet-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid #e4e8f0;
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  background: #f8faff;
+}
+
+.sheet-toolbar button,
+.sheet-toolbar select {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #33425c;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sheet-toolbar select {
+  border-color: #dfe5ef;
+  background: #fff;
+}
+
+.sheet-toolbar button:hover:not(:disabled) {
+  border-color: #d3dceb;
+  background: #fff;
+}
+
+.sheet-toolbar button.is-on {
+  border-color: #b9d3f7;
+  color: #0b5fcc;
+  background: #e8f1ff;
+}
+
+.sheet-toolbar button:disabled,
+.sheet-toolbar select:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.sheet-toolbar .tb-bold {
+  font-weight: 800;
+}
+
+.sheet-toolbar .tb-italic {
+  font-style: italic;
+  font-family: Georgia, serif;
+}
+
+.sheet-toolbar .tb-underline {
+  text-decoration: underline;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: #dfe5ef;
+}
+
+.color-tool {
+  position: relative;
+  display: inline-grid;
+  width: 30px;
+  height: 28px;
+  place-items: center;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.color-tool:hover {
+  background: #fff;
+}
+
+.color-tool span {
+  color: #33425c;
+  border-bottom: 3px solid;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.color-tool .fill-swatch {
+  width: 16px;
+  height: 14px;
+  border: 1px solid #9aa7bb;
+  border-radius: 3px;
+}
+
+.color-tool input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.formula-bar {
+  display: flex;
+  align-items: center;
+  border: 1px solid #e4e8f0;
+  border-bottom: 0;
+  background: #fff;
+}
+
+.formula-address {
+  min-width: 86px;
+  padding: 0 10px;
+  border-right: 1px solid #e4e8f0;
+  color: #33425c;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 30px;
+  text-align: center;
+}
+
+.formula-fx {
+  padding: 0 9px;
+  color: #8a94a5;
+  font-family: Georgia, serif;
+  font-size: 12px;
+  font-style: italic;
+}
+
+.formula-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  outline: none;
+  color: #1b2942;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.sheet-grid-scroll {
+  position: relative;
+  height: min(68vh, 640px);
+  min-height: 320px;
+  overflow: auto;
+  border: 1px solid #e4e8f0;
+  outline: none;
+  background: #fff;
+}
+
+.sheet-grid-scroll:focus-visible {
+  box-shadow: inset 0 0 0 2px rgba(8, 118, 249, 0.25);
+}
+
+.sheet-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  color: #1b2942;
+  font-size: 13px;
+  user-select: none;
+}
+
+.grid-corner,
+.grid-col-header,
+.grid-row-header {
+  position: sticky;
+  border-right: 1px solid #dfe4ec;
+  border-bottom: 1px solid #dfe4ec;
+  color: #6b778c;
+  background: #f3f5f9;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.grid-corner {
+  top: 0;
+  left: 0;
+  z-index: 7;
+}
+
+.grid-col-header {
+  top: 0;
+  z-index: 5;
+  overflow: visible;
+}
+
+.grid-row-header {
+  left: 0;
+  cursor: pointer;
+}
+
+.grid-col-header.is-selected,
+.grid-row-header.is-selected {
+  color: #0b5fcc;
+  background: #e2ecfb;
+}
+
+.grid-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 2;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.grid-resize-handle:hover {
+  background: rgba(8, 118, 249, 0.25);
+}
+
+.grid-cell {
+  position: relative;
+  overflow: hidden;
+  padding: 0 6px;
+  border-right: 1px solid #edf0f5;
+  border-bottom: 1px solid #edf0f5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: cell;
+}
+
+.grid-cell.is-selected {
+  box-shadow: inset 0 0 0 9999px rgba(8, 118, 249, 0.08);
+}
+
+.grid-cell.is-active {
+  outline: 2px solid #0876f9;
+  outline-offset: -2px;
+}
+
+.grid-cell-text {
+  pointer-events: none;
+}
+
+.grid-editor {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 6px;
+  border: 2px solid #0876f9;
+  outline: none;
+  color: #1b2942;
+  background: #fff;
+  font: inherit;
+  user-select: text;
+}
+
+.grid-dropdown {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid #c9d3e3;
+  border-radius: 4px;
+  color: #4d5c74;
+  background: #fff;
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+  transform: translateY(-50%);
+}
+
+.grid-spacer {
+  padding: 0;
+  border: 0;
+}
+
+.sheet-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid #e4e8f0;
+  border-top: 0;
+  border-radius: 0 0 9px 9px;
+  background: #f8faff;
+}
+
+.sheet-tab {
+  max-width: 200px;
+  overflow: hidden;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #5a6880;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-tab:hover:not(:disabled) {
+  background: #fff;
+}
+
+.sheet-tab.is-active {
+  border-color: #cfdcef;
+  color: #0b5fcc;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(35, 54, 91, 0.06);
+}
+
+.sheet-tab.add {
+  min-width: 30px;
+  font-size: 14px;
+}
+
+.sheet-tab-input {
+  width: 150px;
+  padding: 5px 9px;
+  border: 1px solid #73aaf2;
+  border-radius: 6px;
+  outline: none;
+  font-size: 11px;
+}
+
+.sheet-tab-tools {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.sheet-tab-tools button {
+  padding: 5px 9px;
+  border: 1px solid #e2e7f0;
+  border-radius: 6px;
+  color: #59667b;
+  background: #fff;
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.sheet-tab-tools button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.sheet-busy {
+  color: #8a94a5;
+  font-size: 10px;
+}
+
+.chat-changes {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border: 1px solid #dcebe3;
+  border-radius: 8px;
+  color: #2c5a40;
+  background: #f1faf5;
+  font-size: 11px;
+}
+
+.chat-changes.status-preview {
+  border-color: #f3d38b;
+  color: #5b4300;
+  background: #fff8e6;
+}
+
+.chat-changes.status-failed {
+  border-color: #f2c2c2;
+  color: #8c1d1d;
+  background: #fff3f3;
+}
+
+.chat-changes ul {
+  margin: 5px 0 0;
+  padding-left: 17px;
+  line-height: 1.55;
+}
+
+.chat-attachment {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border: 1px solid #d5e5fb;
+  border-radius: 8px;
+  color: #33425c;
+  background: #f3f8ff;
+  font-size: 11px;
+}
+
+.chat-attachment button {
+  border: 0;
+  color: #6b778c;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.chat-form-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-attach-button {
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid #dfe5ef;
+  border-radius: 8px;
+  color: #33425c;
+  background: #fff;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.chat-attach-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (max-width: 850px) {
+  .workbook-actions {
+    width: 100%;
+  }
+
+  .search-box.compact {
+    flex: 1;
+  }
+
+  .preview-banner {
+    flex-direction: column;
+  }
+}
+
+.chat-form-actions .chat-send-button {
+  flex: 1;
+}
+
+.workspace-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin: -6px 0 14px;
+  padding: 9px 12px;
+  border: 1px solid #d5e5fb;
+  border-radius: 9px;
+  color: #33425c;
+  background: #f3f8ff;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.workspace-notice button {
+  border: 0;
+  color: #6b778c;
+  background: transparent;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.sheet-toolbar button[aria-label="Undo"],
+.sheet-toolbar button[aria-label="Redo"] {
+  font-size: 16px;
+}

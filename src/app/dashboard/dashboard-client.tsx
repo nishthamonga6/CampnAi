@@ -1,28 +1,19 @@
 "use client";
 
-import Papa from "papaparse";
 import Link from "next/link";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
-import {
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type DragEvent,
-  type FormEvent,
-} from "react";
-import { buildCsvContext, type CsvRow } from "@/lib/csv-context";
+import { useCallback, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { rangeToA1 } from "@/lib/workbook/address";
+import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
+import { AssistantPanel } from "./assistant-panel";
+import { selectionRange, type GridSelection } from "./sheet-grid";
+import { useWorkbook } from "./use-workbook";
+import { WorkbookPanel } from "./workbook-panel";
+import { downloadCsv, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
 
 type AIProvider = "openai" | "anthropic" | "gemini" | null;
-type ChatMessage = {
-  role: "user" | "assistant";
-  content: string;
-};
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const MAX_PREVIEW_ROWS = 100;
+const START: GridSelection = { anchor: { row: 0, col: 0 }, focus: { row: 0, col: 0 } };
 
 export default function DashboardClient({
   email,
@@ -33,111 +24,52 @@ export default function DashboardClient({
 }) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
-  const [fileName, setFileName] = useState("");
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [rows, setRows] = useState<CsvRow[]>([]);
-  const [query, setQuery] = useState("");
+  const book = useWorkbook(email.toLowerCase());
+  const [selectionState, setSelectionState] = useState<{ sheetId: string | undefined; value: GridSelection }>({ sheetId: undefined, value: START });
   const [notice, setNotice] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [chatInput, setChatInput] = useState("");
-  const [chatError, setChatError] = useState("");
-  const [failedQuestion, setFailedQuestion] = useState("");
-  const [isSendingChat, setIsSendingChat] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
 
-  const providerLabel =
-    aiProvider === "anthropic"
-      ? "Claude API"
-      : aiProvider === "openai"
-        ? "OpenAI API"
-        : aiProvider === "gemini"
-          ? "Google Gemini API"
-          : "AI provider needs setup";
-  const providerName =
-    aiProvider === "anthropic"
-      ? "Claude"
-      : aiProvider === "openai"
-        ? "OpenAI"
-        : aiProvider === "gemini"
-          ? "Google Gemini"
-          : "your configured AI provider";
+  const workbook = book.workbook;
+  const sheet = book.activeSheet;
+  const sheetId = sheet?.id;
 
-  const filteredRows = useMemo(() => {
-    const search = query.trim().toLocaleLowerCase();
-    if (!search) {
-      return rows;
-    }
-    return rows.filter((row) =>
-      headers.some((header) =>
-        (row[header] ?? "").toLocaleLowerCase().includes(search),
-      ),
-    );
-  }, [headers, query, rows]);
+  // Selection belongs to one sheet; switching sheets starts at A1.
+  const selection = selectionState.sheetId === sheetId ? selectionState.value : START;
+  const setSelection = useCallback((value: GridSelection) => setSelectionState({ sheetId, value }), [sheetId]);
+  const shownNotice = notice || book.saveError;
 
-  function loadCsv(file: File | undefined) {
-    if (!file) {
-      return;
-    }
-
+  async function importFile(file: File | undefined) {
+    if (!file) return;
     setNotice("");
-    if (!file.name.toLocaleLowerCase().endsWith(".csv")) {
-      setNotice("Choose a CSV file to upload.");
-      return;
-    }
-    if (file.size > MAX_FILE_SIZE) {
-      setNotice("This file is larger than 10 MB. Choose a smaller CSV.");
-      return;
-    }
-
     setIsLoading(true);
-    Papa.parse<CsvRow>(file, {
-      header: true,
-      skipEmptyLines: "greedy",
-      worker: true,
-      complete: (result) => {
-        const nextHeaders = result.meta.fields ?? [];
-        if (nextHeaders.length === 0) {
-          setNotice("No column headers were found. Check the first row of your CSV.");
-          setIsLoading(false);
-          return;
-        }
-
-        const nextRows = result.data.map((row) =>
-          Object.fromEntries(
-            nextHeaders.map((header) => [header, String(row[header] ?? "")]),
-          ),
-        );
-        setHeaders(nextHeaders);
-        setRows(nextRows);
-        setFileName(file.name);
-        setQuery("");
-        setChatMessages([]);
-        setChatError("");
-        setFailedQuestion("");
-        setNotice(
-          result.errors.length
-            ? `Loaded ${nextRows.length} rows with ${result.errors.length} CSV formatting warning(s).`
-            : `Loaded ${nextRows.length} rows successfully.`,
-        );
-        setIsLoading(false);
-      },
-      error: (error) => {
-        setNotice(`Could not read this CSV: ${error.message}`);
-        setIsLoading(false);
-      },
-    });
+    try {
+      const sheets = await readSpreadsheetFile(file);
+      const notes = book.addSheets(sheets);
+      const rows = sheets.reduce((sum, s) => sum + Math.max(0, (usedRange(s)?.r2 ?? 0)), 0);
+      setNotice([`Loaded ${rows.toLocaleString()} rows from ${file.name}${sheets.length > 1 ? ` into ${sheets.length} sheets` : ""}.`, ...notes].join(" "));
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not read this file.");
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    loadCsv(event.currentTarget.files?.[0]);
+    void importFile(event.currentTarget.files?.[0]);
+    event.currentTarget.value = "";
   }
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
-    loadCsv(event.dataTransfer.files[0]);
+    if (book.preview || aiBusy) {
+      setNotice("Finish the current AI change first.");
+      return;
+    }
+    void importFile(event.dataTransfer.files[0]);
   }
 
   async function signOut() {
@@ -156,112 +88,34 @@ export default function DashboardClient({
     }
   }
 
-  function clearCsv() {
-    setFileName("");
-    setHeaders([]);
-    setRows([]);
-    setQuery("");
-    setNotice("");
-    setChatMessages([]);
-    setChatError("");
-    setFailedQuestion("");
-    if (fileInput.current) {
-      fileInput.current.value = "";
-    }
-  }
-
-  async function askAssistant(question: string) {
-    const trimmedQuestion = question.trim();
-    if (!trimmedQuestion || isSendingChat) {
-      return;
-    }
-
-    const previousMessages = chatMessages.slice(-6);
-    const userMessage: ChatMessage = { role: "user", content: trimmedQuestion };
-    setChatMessages((current) => [...current, userMessage]);
-    setChatInput("");
-    setChatError("");
-    setFailedQuestion("");
-    setIsSendingChat(true);
-
-    function showChatError(message: string) {
-      setChatMessages((current) => {
-        const lastMessage = current.at(-1);
-        return lastMessage?.role === "user" &&
-          lastMessage.content === trimmedQuestion
-          ? current.slice(0, -1)
-          : current;
-      });
-      setChatError(message);
-      setChatInput(trimmedQuestion);
-      setFailedQuestion(trimmedQuestion);
-    }
-
-    try {
-      const response = await fetch("/api/ai/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: trimmedQuestion,
-          history: previousMessages,
-          context: rows.length
-            ? buildCsvContext(headers, rows, trimmedQuestion)
-            : null,
-        }),
-      });
-      let result: { answer?: string; error?: string };
-      try {
-        result = (await response.json()) as {
-          answer?: string;
-          error?: string;
-        };
-      } catch {
-        showChatError("The AI service returned an unreadable response. Try again.");
-        return;
+  const committed = book.committed;
+  const exportFile = useCallback(
+    async (format: "xlsx" | "csv", targetSheetId?: string) => {
+      if (!committed) return;
+      if (format === "xlsx") await downloadXlsx(committed);
+      else {
+        const target = findSheet(committed, targetSheetId ?? committed.activeSheetId);
+        if (target) await downloadCsv(committed, target);
       }
+    },
+    [committed],
+  );
 
-      if (!response.ok) {
-        showChatError(result.error ?? "The AI assistant could not answer. Try again.");
-        return;
-      }
-
-      const answer = result.answer;
-      if (!answer) {
-        showChatError("The AI provider returned an empty answer. Try again.");
-        return;
-      }
-
-      setChatMessages((current) => [
-        ...current,
-        { role: "assistant", content: answer },
-      ]);
-    } catch {
-      showChatError("Could not reach the AI assistant. Check your connection and try again.");
-    } finally {
-      setIsSendingChat(false);
-    }
-  }
-
-  function handleChatSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void askAssistant(chatInput);
-  }
+  const used = sheet ? usedRange(sheet) : null;
+  const dataRows = sheet && used ? Math.max(0, used.r2 + 1 - detectHeaderRow(sheet)) : 0;
+  const columns = used ? used.c2 + 1 : 0;
 
   return (
     <div className="dashboard-shell">
       <aside className="dashboard-sidebar">
-        <Link
-          className="brand dashboard-brand"
-          href="/dashboard"
-          aria-label="CampnAi dashboard"
-        >
+        <Link className="brand dashboard-brand" href="/dashboard" aria-label="CampnAi dashboard">
           <BrandMark />
           <span className="brand-name">CampnAi</span>
         </Link>
         <p className="sidebar-label">WORKSPACE</p>
-        <a className="sidebar-link active" href="#upload-search" aria-current="page">
+        <a className="sidebar-link active" href="#workbook-title" aria-current="page">
           <GridIcon />
-          <span>Upload &amp; Search</span>
+          <span>Sheets &amp; AI</span>
         </a>
         <div className="sidebar-bottom">
           <div className="user-chip">
@@ -270,24 +124,19 @@ export default function DashboardClient({
             </span>
             <span className="user-email">{email}</span>
           </div>
-          <button
-            className="signout-button"
-            type="button"
-            onClick={signOut}
-            disabled={isSigningOut}
-          >
+          <button className="signout-button" type="button" onClick={signOut} disabled={isSigningOut}>
             <SignOutIcon />
             {isSigningOut ? "Signing out…" : "Sign out"}
           </button>
         </div>
       </aside>
 
-      <main className="dashboard-main" id="upload-search">
+      <main className="dashboard-main">
         <header className="dashboard-topbar">
           <div className="breadcrumbs">
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <strong>Upload &amp; Search</strong>
+            <strong>Sheets &amp; AI</strong>
           </div>
           <div className="secure-badge">
             <LockIcon />
@@ -295,65 +144,53 @@ export default function DashboardClient({
           </div>
         </header>
 
-        <section className="dashboard-content">
+        <section className="dashboard-content wide">
           <div className="dashboard-heading">
             <div>
               <p className="dashboard-eyebrow">TEAM WORKSPACE</p>
-              <h1>Upload &amp; Search</h1>
+              <h1>Sheets &amp; AI assistant</h1>
               <p className="dashboard-subtitle">
-                Add a CSV and quickly find the CampnAi data you need.
+                Upload, edit and format your CampnAi data, or just tell the assistant what you need.
               </p>
             </div>
           </div>
 
-          <div className="stats-grid" aria-label="CSV summary">
+          <div className="stats-grid" aria-label="Sheet summary">
             <div className="stat-card">
               <span className="stat-icon blue-icon"><RowsIcon /></span>
               <div>
-                <span className="stat-label">Total rows</span>
-                <strong>{rows.length.toLocaleString()}</strong>
+                <span className="stat-label">Data rows</span>
+                <strong>{dataRows.toLocaleString()}</strong>
               </div>
             </div>
             <div className="stat-card">
               <span className="stat-icon purple-icon"><ColumnsIcon /></span>
               <div>
                 <span className="stat-label">Columns</span>
-                <strong>{headers.length.toLocaleString()}</strong>
+                <strong>{columns.toLocaleString()}</strong>
               </div>
             </div>
             <div className="stat-card file-stat">
               <span className="stat-icon green-icon"><FileIcon /></span>
               <div className="file-stat-copy">
-                <span className="stat-label">Current file</span>
-                <strong title={fileName}>{fileName || "No file uploaded"}</strong>
+                <span className="stat-label">Sheets</span>
+                <strong title={workbook?.sheets.map((s) => s.name).join(", ")}>
+                  {workbook ? `${workbook.sheets.length} · ${sheet?.name ?? ""}` : "Loading…"}
+                </strong>
               </div>
             </div>
           </div>
 
-          <section className="workspace-card upload-card" aria-labelledby="upload-title">
-            <div className="section-heading">
-              <div>
-                <h2 id="upload-title">Your CampnAi data here</h2>
-                <p>Upload a CSV file to make its rows searchable.</p>
-              </div>
-              {fileName && (
-                <button className="clear-button" type="button" onClick={clearCsv}>
-                  Clear file
-                </button>
-              )}
-            </div>
-
+          <section className="workspace-card upload-card compact" aria-labelledby="upload-title">
             <div
-              className={`drop-zone${isDragging ? " is-dragging" : ""}`}
+              className={`drop-zone slim${isDragging ? " is-dragging" : ""}`}
               onDragEnter={(event) => {
                 event.preventDefault();
                 setIsDragging(true);
               }}
               onDragOver={(event) => event.preventDefault()}
               onDragLeave={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                  setIsDragging(false);
-                }
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDragging(false);
               }}
               onDrop={handleDrop}
             >
@@ -362,263 +199,90 @@ export default function DashboardClient({
                 className="visually-hidden"
                 id="csv-file"
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.xlsx,.xlsm,text/csv"
                 onChange={handleFileChange}
               />
               <span className="upload-icon"><UploadIcon /></span>
-              <p className="drop-title">
-                {isLoading ? "Reading your file…" : "Drop your CSV file here"}
-              </p>
-              <p className="drop-hint">or choose a file from your computer · Up to 10 MB</p>
-              <label className="browse-button" htmlFor="csv-file">
-                {fileName ? "Choose another file" : "Choose CSV file"}
-              </label>
+              <div className="drop-copy">
+                <p className="drop-title" id="upload-title">
+                  {isLoading ? "Reading your file…" : "Drop a CSV or Excel file to add it as a sheet"}
+                </p>
+                <p className="drop-hint">Up to 10 MB · Excel files keep their formatting</p>
+              </div>
+              <label className="browse-button" htmlFor="csv-file">Choose file</label>
             </div>
-            <p className="privacy-note">
-              <LockIcon />
-              Your full CSV stays in this browser. Chat sends a summary and selected rows to the AI provider.
-            </p>
-            {notice && (
-              <p className="csv-notice" role="status" aria-live="polite">
-                {notice}
-              </p>
-            )}
           </section>
 
-          <section className="workspace-card results-card" aria-labelledby="results-title">
-            <div className="section-heading results-heading">
-              <div>
-                <h2 id="results-title">Search your data</h2>
-                <p>
-                  {rows.length
-                    ? `${filteredRows.length.toLocaleString()} of ${rows.length.toLocaleString()} rows`
-                    : "Upload a CSV to start searching"}
-                </p>
-              </div>
-              <label className="search-box">
-                <SearchIcon />
-                <input
-                  type="search"
-                  placeholder="Search any column..."
-                  aria-label="Search all CSV columns"
-                  value={query}
-                  onChange={(event) => setQuery(event.currentTarget.value)}
-                  disabled={rows.length === 0}
-                />
-                {query && (
-                  <button
-                    type="button"
-                    className="clear-search"
-                    aria-label="Clear search"
-                    onClick={() => setQuery("")}
-                  >
-                    ×
-                  </button>
-                )}
-              </label>
-            </div>
-
-            {headers.length > 0 ? (
-              filteredRows.length > 0 ? (
-                <>
-                  <div className="table-scroll">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th className="row-number">#</th>
-                          {headers.map((header) => <th key={header}>{header}</th>)}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredRows.slice(0, MAX_PREVIEW_ROWS).map((row, rowIndex) => (
-                          <tr key={rowIndex}>
-                            <td className="row-number">{rowIndex + 1}</td>
-                            {headers.map((header) => (
-                              <td key={header} title={row[header]}>
-                                {row[header] || "—"}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                  {filteredRows.length > MAX_PREVIEW_ROWS && (
-                    <p className="table-footnote">
-                      Showing the first {MAX_PREVIEW_ROWS} matches. Refine your search to narrow the results.
-                    </p>
-                  )}
-                </>
-              ) : (
-                <div className="empty-results">
-                  <SearchIcon />
-                  <strong>No matching rows</strong>
-                  <span>Try a different search term.</span>
-                </div>
-              )
-            ) : (
-              <div className="empty-results">
-                <RowsIcon />
-                <strong>Your CSV preview will appear here</strong>
-                <span>Upload a file above, then search across every column.</span>
-              </div>
-            )}
-          </section>
-          <section className="workspace-card ai-assistant" aria-labelledby="assistant-title">
-            <div className="section-heading assistant-heading">
-              <div>
-                <h2 id="assistant-title">Ask CampnAi</h2>
-                <p>Ask anything, or get answers grounded in your CSV data.</p>
-              </div>
-              <span className={`provider-badge${aiProvider ? " is-configured" : ""}`}>
-                <SparkleIcon />
-                {providerLabel}
-              </span>
-            </div>
-
-            <p className="ai-disclosure">
-              <LockIcon />
-              {rows.length
-                ? `Your question, recent chat, column summaries, and up to 40 relevant or sample rows are sent to ${providerName} when you ask.`
-                : `Your question and recent chat are sent to ${providerName} when you ask. Upload a CSV to include its context.`}{" "}
-              Avoid personal or sensitive data.
-            </p>
-
-            <div className="chat-messages" role="log" aria-live="polite" aria-label="AI chat">
-              {chatMessages.length === 0 ? (
-                <div className="chat-welcome">
-                  <span className="assistant-avatar"><SparkleIcon /></span>
-                  <div>
-                    <strong>What would you like to know?</strong>
-                    <p>Ask a general question or upload a CSV for data-specific answers.</p>
-                  </div>
-                </div>
-              ) : (
-                chatMessages.map((message, index) => (
-                  <article
-                    className={`chat-message ${message.role === "user" ? "from-user" : "from-assistant"}`}
-                    key={`${message.role}-${index}`}
-                  >
-                    <span className="chat-message-label">
-                      {message.role === "user" ? "You" : "CampnAi assistant"}
-                    </span>
-                    {message.role === "assistant" ? (
-                      <div className="chat-markdown">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {message.content}
-                        </ReactMarkdown>
-                      </div>
-                    ) : (
-                      <p>{message.content}</p>
-                    )}
-                  </article>
-                ))
-              )}
-              {isSendingChat && <p className="chat-thinking" role="status">Thinking…</p>}
-            </div>
-
-            {chatError && (
-              <div className="chat-error-row">
-                <p className="chat-error" role="alert" aria-live="assertive">
-                  {chatError}
-                </p>
-                {failedQuestion && (
-                  <button
-                    className="chat-retry-button"
-                    type="button"
-                    disabled={isSendingChat}
-                    onClick={() => void askAssistant(failedQuestion)}
-                  >
-                    Retry
-                  </button>
-                )}
-              </div>
-            )}
-
-            <div className="chat-suggestions" aria-label="Suggested questions">
-              {rows.length ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={isSendingChat}
-                    onClick={() => void askAssistant("Summarize the main patterns and useful takeaways in this dataset.")}
-                  >
-                    Summarize this data
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSendingChat}
-                    onClick={() => void askAssistant("Recommend three practical next steps based on the strongest and weakest signals in this dataset.")}
-                  >
-                    Get AI recommendations
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSendingChat}
-                    onClick={() => void askAssistant("Which records or segments appear to perform best, and what evidence supports that?")}
-                  >
-                    Find top performers
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={isSendingChat}
-                    onClick={() => void askAssistant("Explain return on ad spend in simple terms.")}
-                  >
-                    Explain a marketing metric
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSendingChat}
-                    onClick={() => void askAssistant("Brainstorm three creative ideas for a new product launch.")}
-                  >
-                    Brainstorm product ideas
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSendingChat}
-                    onClick={() => void askAssistant("Help me write a concise project brief template.")}
-                  >
-                    Draft a project brief
-                  </button>
-                </>
-              )}
-            </div>
-
-            <form className="chat-form" onSubmit={handleChatSubmit}>
-              <textarea
-                value={chatInput}
-                onChange={(event) => setChatInput(event.currentTarget.value)}
-                placeholder={rows.length ? "Ask anything about this CSV or another topic…" : "Ask CampnAi anything…"}
-                aria-label="Ask CampnAi"
-                maxLength={1200}
-                rows={2}
-                disabled={isSendingChat}
-              />
+          {shownNotice && (
+            <p className="workspace-notice" role="status" aria-live="polite">
+              <span>{shownNotice}</span>
               <button
-                className="chat-send-button"
-                type="submit"
-                disabled={!chatInput.trim() || isSendingChat}
-                aria-label="Send message"
+                type="button"
+                aria-label="Dismiss message"
+                onClick={() => {
+                  setNotice("");
+                  book.clearSaveError();
+                }}
               >
-                {isSendingChat ? "Thinking…" : "Ask"}
-                {!isSendingChat && <SendIcon />}
+                ×
               </button>
-            </form>
-            <p className="ai-cost-note">
-              AI replies use your configured provider API and may incur charges.
             </p>
-          </section>
+          )}
+
+          {workbook && sheet ? (
+            <div className="workspace-split">
+              <WorkbookPanel
+                workbook={workbook}
+                sheet={sheet}
+                preview={book.preview}
+                saveState={book.saveState}
+                locked={aiBusy}
+                canUndo={book.canUndo}
+                canRedo={book.canRedo}
+                selection={selection}
+                onSelectionChange={setSelection}
+                apply={book.apply}
+                undo={book.undo}
+                redo={book.redo}
+                confirmPreview={book.confirmPreview}
+                discardPreview={book.discardPreview}
+                setActiveSheet={book.setActiveSheet}
+                addSheets={book.addSheets}
+                notify={setNotice}
+              />
+              {committed && (
+                <AssistantPanel
+                  aiProvider={aiProvider}
+                  workbook={committed}
+                  sheet={findSheet(committed, committed.activeSheetId) ?? sheet}
+                  selectionRange={rangeToA1(selectionRange(selection))}
+                  previewPending={!!book.preview}
+                  store={book.store}
+                  onSendingChange={setAiBusy}
+                  applyConfirmed={book.applyConfirmed}
+                  undo={book.undo}
+                  exportFile={exportFile}
+                  icons={{ sparkle: <SparkleIcon />, send: <SendIcon />, lock: <LockIcon /> }}
+                />
+              )}
+            </div>
+          ) : book.loadError ? (
+            <section className="workspace-card">
+              <p className="empty-results">{book.loadError}</p>
+              <button type="button" className="clear-button" onClick={() => window.location.reload()}>Retry</button>
+            </section>
+          ) : (
+            <section className="workspace-card"><p className="empty-results">Loading your workbook…</p></section>
+          )}
           <p className="dashboard-footnote">
-            CSV data is kept only in this browser session. Refreshing or closing this page clears the data.
+            Your workbook is saved to the shared team workspace. Chat history remains saved in this browser.
           </p>
         </section>
       </main>
     </div>
   );
 }
+
 
 function BrandMark() {
   return (
@@ -674,15 +338,6 @@ function UploadIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M12 15V4m0 0L7.8 8.2M12 4l4.2 4.2M5 14.5v4.2c0 .7.6 1.3 1.3 1.3h11.4c.7 0 1.3-.6 1.3-1.3v-4.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <circle cx="8.8" cy="8.8" r="5.6" stroke="currentColor" strokeWidth="1.6" />
-      <path d="m13 13 3.7 3.7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
 }
