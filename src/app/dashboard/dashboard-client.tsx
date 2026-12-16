@@ -607,8 +607,7 @@ export default function DashboardClient({
                 {isLoading ? "Reading your file…" : "Drop your CSV or Excel files here"}
               </p>
               <p className="drop-hint">
-                or choose files from your computer · Up to 10 MB each · A CSV holds only one tab, so use Excel (.xlsx) or a
-                Google Sheets link to bring in every tab
+                or choose files from your computer · Up to 10 MB each · CSV files contain one sheet; use an Excel (.xlsx) file or Google Sheets link to import all tabs.
               </p>
               <label className="browse-button" htmlFor="csv-file">
                 {activeFile ? "Choose more files" : "Choose files"}
@@ -770,11 +769,11 @@ export default function DashboardClient({
                 </div>
               )}
 
-              <details className="editor-disclosure">
+              <details className="editor-disclosure" open>
                 <summary>
                   <span>
                     <strong>Spreadsheet editor</strong>
-                    <small>Open the grid to edit cells, formulas, and formatting.</small>
+                    <small>Switch between every imported sheet and edit cells, formulas, and formatting.</small>
                   </span>
                   <span className="editor-disclosure-toggle" aria-hidden="true" />
                 </summary>

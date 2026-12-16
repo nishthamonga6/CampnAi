@@ -96,7 +96,7 @@ export function AssistantPanel({
   const logRef = useRef<HTMLDivElement>(null);
   const chatLoaded = useRef(true);
   const historySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const supportsWorkbookTools = aiProvider === "anthropic" || aiProvider === "gemini";
+  const supportsWorkbookTools = aiProvider !== null;
   const hasData = !!usedRange(sheet);
 
   // Every visit starts with a new, empty chat. The save effect below runs once on load
@@ -332,7 +332,7 @@ export function AssistantPanel({
       <p className="ai-disclosure">
         {icons.lock}
         {supportsWorkbookTools
-          ? `When you ask, your request, recent chat, the workbook and any attachment are sent to ${aiProvider === "gemini" ? "Google Gemini" : "Claude"} so it can read and edit your sheets. Each visit starts a new chat; use New chat to clear the conversation at any time.`
+          ? `When you ask, your request, recent chat, the workbook and any attachment are sent to ${aiProvider === "gemini" ? "Google Gemini" : aiProvider === "openai" ? "OpenAI" : "Claude"} so it can read and edit your sheets. Each visit starts a new chat; use New chat to clear the conversation at any time.`
           : "Your question, recent chat, column summaries and sample rows are sent to the AI provider when you ask."}{" "}
         Avoid personal or sensitive data.
       </p>

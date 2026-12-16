@@ -290,7 +290,7 @@ export const SHEET_TOOLS: Tool[] = [
   {
     name: "sort_range",
     description:
-      'Sort data rows (below the header by default) by one or more columns: ascending (A→Z, smallest first, oldest first) or descending. Rows move with their formatting, links and merged cells. Text amounts like "12.5K", "1.2M", "2 Lakh", "₹5,000", "4.5%" and text dates are compared by value; blanks go last. Use custom_order for a non-alphabetical order (e.g. tiers or statuses). Sorts one sheet per call: to sort several or all sheets, call it once per sheet name.',
+      'Sort data rows below the detected header (or header_row) by one or more actual column headers. Order defaults to ascending; use "asc" for A→Z, smallest or oldest first and "desc" for Z→A, largest or newest first. Rows move with their formatting, links and merged cells. Text amounts like "12.5K", "1.2M", "2 Lakh", "₹5,000", "4.5%" and text dates are compared by value; blanks go last. Use custom_order for non-alphabetical order (e.g. tiers or statuses). Sorts one sheet per call: to sort several or all sheets, call it once per sheet name.',
     input_schema: {
       type: "object",
       properties: {

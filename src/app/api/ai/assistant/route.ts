@@ -7,6 +7,7 @@ import { parseChatHistory } from "@/lib/chat-validation";
 import { colToLetters, rangeToA1 } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { findSheet, usedRange } from "@/lib/workbook/model";
+import { parseOpenAIResponse, toOpenAITools } from "@/lib/openai-assistant";
 import {
   OperationError,
   READ_ONLY_TOOLS,
@@ -55,8 +56,8 @@ How to work:
 - Keep existing data unless the user asks to change or remove it. Tools refuse to discard data; if one does, explain and ask before retrying with the override.
 - The user may attach a reference: a spreadsheet (call analyze_reference_format with source "reference", then apply_template or the formatting tools), or a screenshot (read the layout, colors, fonts and formats from the image and reproduce them with the formatting tools). Say which properties could not be reproduced.
 - The selected range in the context is what "this", "these cells" or "here" refers to.
-- The workbook can hold many sheets (tabs), all listed in the overview. Every tool takes a "sheet" name, so you can read and change any sheet, not only the active one. Match the sheet the user names loosely ("mom sheet" means "Mom profiles"). When they say "all sheets" or "every tab", repeat the change on each sheet. Use read_range or find_rows to look at a sheet that is not active.
-- Sorting: use sort_range. "Ascending" or "A to Z" means order "asc", "descending", "highest first", "Z to A" or "newest first" means "desc". Pick the column from the header names; if the user names a concept ("followers", "price"), choose the closest header. For orders like tiers or priorities, pass custom_order. Sort by several keys when asked ("by city, then by followers").
+- The workbook can hold many sheets (tabs), all listed in the overview. Every tool takes a "sheet" name, so you can read and change any sheet, not only the active one. Match sheet names loosely ("mom sheet" means "Mom profiles"). If the user says "all sheets" or "every tab", inspect each sheet and call the relevant tool for every applicable sheet; do not change only the active sheet. Match equivalent columns by their headers on each sheet and report any sheet that cannot be changed.
+- Sorting: always use sort_range to make requested row ordering changes. "Ascending", "A to Z", "smallest first" or "oldest first" means order "asc"; "descending", "highest first", "Z to A" or "newest first" means "desc". Use the actual header name, not a guessed column letter; read the header row first if unclear. If the user names a concept ("followers", "price"), choose the closest matching header. For tiers or priorities, pass custom_order. Sort by several keys in the requested priority order ("by city, then by followers"). Verify tool results and say which sheet and column were sorted.
 - A change only counts once its tool returned success. If a tool returned an error, say so plainly and do not claim the change was made. Changes are applied to the sheet straight away and the user can undo them.
 - Not available yet: charts, pivot charts, images and comments in sheets. Say so if asked, and offer the closest available alternative (for example a summary table). CSV exports contain raw values only; Excel exports keep formatting and formulas.
 
@@ -429,6 +430,191 @@ async function runGeminiAssistant({
   );
 }
 
+class OpenAIAssistantError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "OpenAIAssistantError";
+  }
+}
+
+function openAIStatusError(status: number) {
+  if (status === 400) return "OpenAI rejected the assistant request. Check OPENAI_MODEL and the request configuration.";
+  if (status === 401 || status === 403) return "OpenAI rejected the API key or permissions. Check OPENAI_API_KEY.";
+  if (status === 404) return "OpenAI could not find the configured model. Check OPENAI_MODEL.";
+  if (status === 429) return "OpenAI's usage limit has been reached. Check the key's quota and billing, then retry.";
+  if (status >= 500) return `OpenAI is temporarily unavailable (HTTP ${status}). Please retry.`;
+  return `OpenAI rejected the assistant request (HTTP ${status}). Check the API configuration and try again.`;
+}
+
+async function runOpenAIAssistant({
+  apiKey,
+  question,
+  history,
+  workbook: initialWorkbook,
+  selection,
+  reference,
+  image,
+  today,
+}: {
+  apiKey: string;
+  question: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+  workbook: Workbook;
+  selection: { sheetId?: string; range?: string } | null;
+  reference: Sheet | null;
+  image: { mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif"; data: string; name: string } | null;
+  today: string;
+}) {
+  const model = process.env.OPENAI_MODEL?.trim() || "gpt-6.2-sol";
+  const input: Array<Record<string, unknown>> = history.map((message) => ({
+    role: message.role,
+    content: message.content,
+  }));
+  const userContent: Array<Record<string, unknown>> = [
+    { type: "input_text", text: `${buildContext(initialWorkbook, selection, reference, image?.name ?? null, today)}\n\n${question}` },
+  ];
+  if (image) {
+    userContent.unshift({
+      type: "input_image",
+      image_url: `data:${image.mediaType};base64,${image.data}`,
+    });
+  }
+  input.push({ role: "user", content: userContent });
+
+  const operations: RecordedOperation[] = [];
+  let workbook = initialWorkbook;
+  let answer = "";
+  let undoQueued = false;
+  let stoppedEarly = false;
+  const started = Date.now();
+  const now = new Date().toISOString();
+  const tools = toOpenAITools(SHEET_TOOLS);
+
+  try {
+    for (;;) {
+      if (Date.now() - started > TIME_BUDGET_MS) {
+        stoppedEarly = true;
+        break;
+      }
+
+      let response: Response;
+      try {
+        response = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model,
+            instructions: SYSTEM_PROMPT,
+            input,
+            tools,
+            max_output_tokens: MAX_OUTPUT_TOKENS,
+            store: false,
+          }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          cache: "no-store",
+        });
+      } catch (error) {
+        const timedOut = error instanceof Error && error.name === "TimeoutError";
+        throw new OpenAIAssistantError(
+          timedOut ? "OpenAI took too long to respond. Please retry." : "Could not connect to OpenAI. Check the server connection and try again.",
+          502,
+        );
+      }
+
+      if (!response.ok) {
+        console.error("[ai/assistant] OpenAI API error", { status: response.status });
+        throw new OpenAIAssistantError(openAIStatusError(response.status), response.status === 429 ? 429 : response.status >= 500 ? 503 : 502);
+      }
+
+      let result: unknown;
+      try {
+        result = await response.json();
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          throw new OpenAIAssistantError("OpenAI returned an unreadable response. Please retry.", 502);
+        }
+        throw error;
+      }
+
+      let parsed: ReturnType<typeof parseOpenAIResponse>;
+      try {
+        parsed = parseOpenAIResponse(result);
+      } catch {
+        throw new OpenAIAssistantError("OpenAI returned an invalid assistant response. Please retry.", 502);
+      }
+      input.push(...parsed.output);
+      if (!parsed.calls.length) {
+        answer = parsed.text;
+        break;
+      }
+
+      const results: Array<Record<string, unknown>> = [];
+      for (const call of parsed.calls) {
+        if (undoQueued && !READ_ONLY_TOOLS.has(call.name)) {
+          results.push({
+            type: "function_call_output",
+            call_id: call.callId,
+            output: "An undo is pending. Make no further changes in this turn; tell the user the undo will be applied.",
+          });
+          continue;
+        }
+        const ids: string[] = [];
+        const ctx: EngineContext = {
+          now,
+          reference,
+          newId: () => {
+            const id = crypto.randomUUID();
+            ids.push(id);
+            return id;
+          },
+        };
+        try {
+          const outcome = runAndFocus(workbook, call.name, call.input, ctx);
+          workbook = outcome.workbook;
+          if (outcome.mutated || outcome.clientAction) {
+            operations.push({
+              tool: call.name,
+              input: outcome.recordedInput ?? call.input,
+              ids,
+              summary: outcome.summary,
+              structural: outcome.structural,
+              focusSheetId: outcome.focusSheetId,
+              clientAction: outcome.clientAction,
+            });
+          }
+          if (outcome.clientAction?.type === "undo") undoQueued = true;
+          const output = outcome.data === undefined ? outcome.summary : `${outcome.summary}\n${JSON.stringify(outcome.data)}`;
+          results.push({ type: "function_call_output", call_id: call.callId, output: output.slice(0, 60_000) });
+        } catch (error) {
+          const message = error instanceof OperationError ? error.message : "The operation failed unexpectedly.";
+          if (!(error instanceof OperationError)) console.error("[ai/assistant] operation crashed", { tool: call.name, error });
+          results.push({ type: "function_call_output", call_id: call.callId, output: `Error: ${message}` });
+        }
+      }
+      input.push(...results);
+    }
+  } catch (error) {
+    if (!(error instanceof OpenAIAssistantError)) throw error;
+    if (!operations.length) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    answer = `${error.message} Changes made before the interruption are listed below.`;
+  }
+
+  if (stoppedEarly) {
+    answer = `${answer ? `${answer}\n\n` : ""}This request took too long, so I stopped partway. The changes completed so far are listed below; ask me to continue.`;
+  }
+  if (!answer) answer = operations.length ? "Done. Here is what changed:" : "I couldn't produce an answer. Please try again.";
+
+  return NextResponse.json(
+    { answer, operations, now, structural: operations.some((op) => op.structural) },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 export async function POST(request: Request) {
   const session = await getTeamSession();
   if (!session) {
@@ -436,9 +622,9 @@ export async function POST(request: Request) {
   }
 
   const aiConfiguration = getAIConfiguration();
-  if (aiConfiguration.status !== "ready" || !["anthropic", "gemini"].includes(aiConfiguration.provider)) {
+  if (aiConfiguration.status !== "ready") {
     return NextResponse.json(
-      { error: "The spreadsheet assistant requires AI_PROVIDER=anthropic or gemini, with the matching API key configured on the server." },
+      { error: "The spreadsheet assistant needs a supported AI provider and its API key configured on the server." },
       { status: 503 },
     );
   }
@@ -485,6 +671,19 @@ export async function POST(request: Request) {
     ? { sheetId: typeof body.selection.sheetId === "string" ? body.selection.sheetId : undefined, range: typeof body.selection.range === "string" ? body.selection.range.slice(0, 40) : undefined }
     : null;
   const today = typeof body.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
+
+  if (aiConfiguration.provider === "openai") {
+    return runOpenAIAssistant({
+      apiKey: aiConfiguration.apiKey,
+      question,
+      history: history.value,
+      workbook,
+      selection,
+      reference,
+      image,
+      today,
+    });
+  }
 
   if (aiConfiguration.provider === "gemini") {
     return runGeminiAssistant({
