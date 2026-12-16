@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { isCampnaiEmail, normalizeAccountEmail } from "@/lib/account-auth";
 
 const SESSION_COOKIE = "campnai_team_session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 12;
@@ -76,12 +77,13 @@ export async function getTeamSession(): Promise<SessionPayload | null> {
       return null;
     }
 
-    const configuredEmail = process.env.CAMPNAI_TEAM_EMAIL?.trim().toLowerCase();
-    if (!configuredEmail || parsed.email.toLowerCase() !== configuredEmail) {
+    // Sessions are signed with CAMPNAI_SESSION_SECRET, so any @campnai.com
+    // email in a valid token was issued by our login or sign-up routes.
+    if (!isCampnaiEmail(parsed.email)) {
       return null;
     }
 
-    return { email: parsed.email, expiresAt: parsed.expiresAt };
+    return { email: normalizeAccountEmail(parsed.email), expiresAt: parsed.expiresAt };
   } catch {
     return null;
   }

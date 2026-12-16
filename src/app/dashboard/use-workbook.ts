@@ -122,7 +122,7 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
             const conflictingSheets = error.conflictingSheetIds
               .map((id) => present.sheets.find((sheet) => sheet.id === id)?.name)
               .filter((name): name is string => !!name);
-            const target = error.scope === "shared" ? "Main shared" : "your personal workspace";
+            const target = "This workspace";
             const detail = conflictingSheets.length ? ` (${conflictingSheets.join(", ")})` : "";
             const overwrite = window.confirm(
               `${target} changed while you were editing${detail}. Replace the newer version with your changes? Choose Cancel to reload the latest version without applying the conflicting edits.`,

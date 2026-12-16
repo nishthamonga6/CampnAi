@@ -47,7 +47,7 @@ function databaseErrorResponse(error: unknown, action: "load" | "save") {
   );
 }
 
-export async function GET(request: Request) {
+export async function GET() {
   const session = await getTeamSession();
   if (!session) {
     return NextResponse.json({ error: "Sign in to load shared CSV files." }, { status: 401 });
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
 
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const workspaceId = await workspaceIdForRequest(db, session.email);
     const collection = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
     const workspace = await collection.findOne(
       { _id: workspaceId },
@@ -94,7 +94,7 @@ export async function POST(request: Request) {
   };
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const workspaceId = await workspaceIdForRequest(db, session.email);
     const collection = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
     const workspace = await collection.findOne(
       { _id: workspaceId },
@@ -139,7 +139,7 @@ export async function DELETE(request: Request) {
 
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const workspaceId = await workspaceIdForRequest(db, session.email);
     await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).updateOne(
       { _id: workspaceId },
       { $pull: { files: { id: fileId } }, $set: { updatedAt: new Date() } },

@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { Binary, MongoClient, type Db } from "mongodb";
+import { isTeamAccount } from "@/lib/account-auth";
 import type { WorkbookFileRecord } from "@/lib/workbook/types";
 
 export type TeamWorkspaceDocument = {
@@ -53,8 +54,12 @@ export function sharedWorkspaceId() {
   return teamWorkspaceId("campnai:shared:main");
 }
 
-export async function workspaceIdForRequest(db: Db, email: string, url: string): Promise<string> {
-  if (new URL(url).searchParams.get("scope") !== "shared") return teamWorkspaceId(email);
+/**
+ * The team login uses the shared team workspace; every other account gets its
+ * own workspace. Decided on the server from the signed-in email, never from the request.
+ */
+export async function workspaceIdForRequest(db: Db, email: string): Promise<string> {
+  if (!isTeamAccount(email)) return teamWorkspaceId(email);
 
   const destinationId = sharedWorkspaceId();
   const workspaces = db.collection<TeamWorkspaceDocument>("workspaces");

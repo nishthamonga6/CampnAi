@@ -24,10 +24,14 @@ const PREVIEW_LIMIT = 500;
 export default function DashboardClient({
   email,
   aiProvider,
+  isTeamAccount,
 }: {
   email: string;
   aiProvider: AIProvider;
+  isTeamAccount: boolean;
 }) {
+  // The server picks the workspace from the signed-in email: the team login gets
+  // the shared team workspace, every other account its own.
   const workspaceMode = "shared" as const;
   return (
     <DashboardWorkspace
@@ -35,6 +39,7 @@ export default function DashboardClient({
       email={email}
       aiProvider={aiProvider}
       workspaceMode={workspaceMode}
+      isTeamAccount={isTeamAccount}
     />
   );
 }
@@ -43,10 +48,12 @@ function DashboardWorkspace({
   email,
   aiProvider,
   workspaceMode,
+  isTeamAccount,
 }: {
   email: string;
   aiProvider: AIProvider;
   workspaceMode: "shared" | "personal";
+  isTeamAccount: boolean;
 }) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -179,7 +186,7 @@ function DashboardWorkspace({
       await uploadOriginalFile(file, record.id, workspaceMode);
       setFiles((current) => current.map((item) => item.id === record.id ? { ...item, contentStored: true } : item));
       setNotice(
-        `Saved ${file.name}, its original file contents, and its sheet data to the ${workspaceMode === "shared" ? "shared" : "personal"} workspace.${notes.length ? ` ${notes.join(" ")}` : ""}`,
+        `Saved ${file.name}, its original file contents, and its sheet data to the ${isTeamAccount ? "team" : "your"} workspace.${notes.length ? ` ${notes.join(" ")}` : ""}`,
       );
     } catch (error) {
       setNotice(
@@ -338,7 +345,7 @@ function DashboardWorkspace({
       return;
     }
     setIsLoading(true);
-    setNotice(`Restoring ${file.name} from the shared workspace…`);
+    setNotice(`Restoring ${file.name} from your saved files…`);
     try {
       const fileScope = file.workspaceScope ?? workspaceMode;
       const blob = await downloadOriginalFile(file.id, fileScope);
@@ -617,7 +624,7 @@ function DashboardWorkspace({
           <div className="breadcrumbs">
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <strong>Team workspace</strong>
+            <strong>{isTeamAccount ? "Team workspace" : "My workspace"}</strong>
           </div>
           <div className="secure-badge">
             <LockIcon />
@@ -631,12 +638,12 @@ function DashboardWorkspace({
         <section className="dashboard-content">
           <div className="dashboard-heading">
             <div>
-              <p className="dashboard-eyebrow">{workspaceMode === "shared" ? "SHARED TEAM WORKSPACE" : "PERSONAL WORKSPACE"}</p>
+              <p className="dashboard-eyebrow">{isTeamAccount ? "SHARED TEAM WORKSPACE" : "PERSONAL WORKSPACE"}</p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
-                {workspaceMode === "shared"
-                  ? "Changes here are visible to everyone in the @campnai.com workspace."
-                  : "Your uploads stay private. Main shared files are available here, and edits sync back to Main shared."}
+                {isTeamAccount
+                  ? "Changes here are visible to everyone using the team login."
+                  : "Your uploads and changes are private to your account."}
               </p>
             </div>
             <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>

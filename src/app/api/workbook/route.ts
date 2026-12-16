@@ -103,7 +103,7 @@ function databaseErrorResponse(error: unknown, action: "load" | "save") {
   );
 }
 
-export async function GET(request: Request) {
+export async function GET() {
   const session = await getTeamSession();
   if (!session) {
     return NextResponse.json({ error: "Sign in to load the team workbook." }, { status: 401 });
@@ -111,7 +111,7 @@ export async function GET(request: Request) {
 
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const workspaceId = await workspaceIdForRequest(db, session.email);
     const document = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId });
     const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
     return compressedJsonResponse({ workbook, revision: document?.revision ?? 0 });
@@ -164,7 +164,7 @@ export async function PUT(request: Request) {
   }
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const workspaceId = await workspaceIdForRequest(db, session.email);
     const collection = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
 
     // Never let a brand-new empty workbook (for example from a browser that could not read

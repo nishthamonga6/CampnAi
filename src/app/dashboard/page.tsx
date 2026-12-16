@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getAIConfiguration } from "@/lib/ai-config";
+import { isTeamAccount } from "@/lib/account-auth";
 import { getTeamSession } from "@/lib/auth";
 import DashboardClient from "./dashboard-client";
 
@@ -19,5 +20,5 @@ export default async function DashboardPage() {
   const aiProvider =
     aiConfiguration.status === "ready" ? aiConfiguration.provider : null;
 
-  return <DashboardClient email={session.email} aiProvider={aiProvider} />;
+  return <DashboardClient email={session.email} aiProvider={aiProvider} isTeamAccount={isTeamAccount(session.email)} />;
 }
