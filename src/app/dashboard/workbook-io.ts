@@ -42,12 +42,6 @@ export async function downloadCsv(workbook: Workbook, sheet: Sheet) {
   download(`﻿${csv}`, "text/csv;charset=utf-8", `${safeFileName(sheet.name)}.csv`);
 }
 
-export async function downloadWorkbookCsvZip(workbook: Workbook, fileName = workbook.name) {
-  const { exportWorkbookToCsvZip } = await import("@/lib/workbook/xlsx-io");
-  const buffer = await exportWorkbookToCsvZip(workbook, getValueFor(workbook));
-  download(buffer, "application/zip", `${safeFileName(fileName)}-sheets.zip`);
-}
-
 function parseCsvFile(file: File): Promise<string[][]> {
   return new Promise((resolve, reject) => {
     Papa.parse<string[]>(file, {

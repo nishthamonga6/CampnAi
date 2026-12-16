@@ -12,7 +12,7 @@ import { AssistantPanel } from "./assistant-panel";
 import { cellCss, selectionRange, type GridSelection } from "./sheet-grid";
 import { useWorkbook } from "./use-workbook";
 import { WorkbookPanel } from "./workbook-panel";
-import { downloadCsv, downloadWorkbookCsvZip, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
+import { downloadCsv, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
 
 type AIProvider = "openai" | "anthropic" | "gemini" | null;
 type PreviewRow = { key: number; values: string[]; styles: CSSProperties[] };
@@ -353,18 +353,6 @@ export default function DashboardClient({
     }
   }
 
-  async function downloadAllSheetsZip() {
-    if (!committed || !canDownload || !committed.sheets.length) return;
-    try {
-      await downloadWorkbookCsvZip(committed);
-      setNotice(
-        `Downloaded all ${committed.sheets.length} sheets as a ZIP of CSV files. CSV files do not include formatting.`,
-      );
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "The sheet CSV files could not be added to a ZIP.");
-    }
-  }
-
   async function downloadFileWorkbook(file: WorkbookFileRecord) {
     if (!committed || !canDownload) return;
     const sheetIds = new Set(file.sheetIds);
@@ -421,17 +409,6 @@ export default function DashboardClient({
           </button>
           {filesExpanded && (
             <div className="sidebar-file-list" id="csv-file-list">
-              <button
-                className="sidebar-file-download sidebar-download-all"
-                type="button"
-                title="Download every current sheet as a CSV in one ZIP file"
-                aria-label="Download all sheets as ZIP"
-                disabled={!canDownload || !committed?.sheets.length || deletingFileId !== null}
-                onClick={() => void downloadAllSheetsZip()}
-              >
-                <DownloadIcon />
-                <span>Download sheets as ZIP</span>
-              </button>
               {files.length ? (
                 files.map((file) => (
                   <div className="sidebar-file-entry" key={file.id}>
@@ -446,6 +423,16 @@ export default function DashboardClient({
                         <span>{file.name}</span>
                       </button>
                       <button
+                        className="sidebar-file-download-icon"
+                        type="button"
+                        title={`Download updated ${file.name}`}
+                        aria-label={`Download updated ${file.name}`}
+                        disabled={!canDownload || deletingFileId !== null}
+                        onClick={() => void downloadFileWorkbook(file)}
+                      >
+                        <DownloadIcon />
+                      </button>
+                      <button
                         className="sidebar-file-delete"
                         type="button"
                         title={`Delete ${file.name}`}
@@ -456,17 +443,6 @@ export default function DashboardClient({
                         <TrashIcon />
                       </button>
                     </div>
-                    <button
-                      className="sidebar-file-download"
-                      type="button"
-                      title={`Download updated ${file.name}`}
-                      aria-label={`Download updated ${file.name}`}
-                      disabled={!canDownload || deletingFileId !== null}
-                      onClick={() => void downloadFileWorkbook(file)}
-                    >
-                      <DownloadIcon />
-                      <span>{file.kind === "csv" ? "Download updated CSV" : "Download updated Excel"}</span>
-                    </button>
                   </div>
                 ))
               ) : (
