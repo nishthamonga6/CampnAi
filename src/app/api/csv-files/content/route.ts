@@ -7,7 +7,7 @@ import {
   getMongoDb,
   logMongoError,
   MongoConfigurationError,
-  teamWorkspaceId,
+  workspaceIdForRequest,
   type TeamWorkspaceDocument,
 } from "@/lib/mongodb";
 
@@ -62,9 +62,9 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "The uploaded file chunk has an invalid size." }, { status: 413 });
   }
 
-  const workspaceId = teamWorkspaceId(session.email);
   try {
     const db = await getMongoDb();
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
     const workspaces = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
     const workspace = await workspaces.findOne(
       { _id: workspaceId, "files.id": fileId },
@@ -123,9 +123,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "The requested file is invalid." }, { status: 400 });
   }
 
-  const workspaceId = teamWorkspaceId(session.email);
   try {
     const db = await getMongoDb();
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
     const workspace = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne(
       { _id: workspaceId, "files.id": fileId },
       { projection: { files: 1 } },

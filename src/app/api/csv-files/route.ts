@@ -5,7 +5,7 @@ import {
   getMongoDb,
   logMongoError,
   MongoConfigurationError,
-  teamWorkspaceId,
+  workspaceIdForRequest,
   type TeamWorkspaceDocument,
 } from "@/lib/mongodb";
 import type { WorkbookFileRecord } from "@/lib/workbook/types";
@@ -33,7 +33,8 @@ function isFileRecord(value: unknown): value is WorkbookFileRecord {
     Array.isArray(file.sheetIds) &&
     file.sheetIds.length > 0 &&
     file.sheetIds.length <= 50 &&
-    file.sheetIds.every((id) => typeof id === "string" && id.length <= 80)
+    file.sheetIds.every((id) => typeof id === "string" && id.length <= 80) &&
+    (file.contentHash === undefined || typeof file.contentHash === "string" && /^[a-f0-9]{64}$/.test(file.contentHash))
   );
 }
 
@@ -45,16 +46,18 @@ function databaseErrorResponse(error: unknown, action: "load" | "save") {
   );
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const session = await getTeamSession();
   if (!session) {
     return NextResponse.json({ error: "Sign in to load shared CSV files." }, { status: 401 });
   }
 
   try {
-    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
+    const db = await getMongoDb();
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const collection = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
     const workspace = await collection.findOne(
-      { _id: teamWorkspaceId(session.email) },
+      { _id: workspaceId },
       { projection: { files: 1 } },
     );
     const files = [...(workspace?.files ?? [])].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
@@ -88,10 +91,10 @@ export async function POST(request: Request) {
     uploadedAt: new Date().toISOString(),
     contentStored: false,
   };
-  const workspaceId = teamWorkspaceId(session.email);
-
   try {
-    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
+    const db = await getMongoDb();
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const collection = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
     const workspace = await collection.findOne(
       { _id: workspaceId },
       { projection: { workbookGzip: 1, files: 1 } },
@@ -133,9 +136,9 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "The file to delete is invalid." }, { status: 400 });
   }
 
-  const workspaceId = teamWorkspaceId(session.email);
   try {
     const db = await getMongoDb();
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
     await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).updateOne(
       { _id: workspaceId },
       { $pull: { files: { id: fileId } }, $set: { updatedAt: new Date() } },

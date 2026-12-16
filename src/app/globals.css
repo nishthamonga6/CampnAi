@@ -650,6 +650,33 @@ h1 {
   font-weight: 650;
 }
 
+.workspace-switch {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #e3e8f1;
+  border-radius: 9px;
+  background: #f5f7fb;
+}
+
+.workspace-switch button {
+  min-height: 31px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  color: #68758a;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.workspace-switch button[aria-pressed="true"] {
+  color: #155eb7;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(24, 42, 75, 0.12);
+}
+
 .secure-badge {
   display: inline-flex;
   align-items: center;
@@ -1241,6 +1268,12 @@ h1 {
   .dashboard-topbar {
     height: 54px;
     padding: 0 17px;
+  }
+
+  .workspace-switch button {
+    min-height: 28px;
+    padding: 0 7px;
+    font-size: 10px;
   }
 
   .secure-badge {

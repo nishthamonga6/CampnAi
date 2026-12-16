@@ -4,9 +4,10 @@ import { useDeferredValue, useMemo, useRef, useState, type ChangeEvent } from "r
 import { colToLetters, parseRange, rangeContains, rangeToA1, toA1, type RangeRef } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, getCell, usedRange } from "@/lib/workbook/model";
+import { findImportDuplicates, hashFileContent } from "@/lib/workbook/import-duplicates";
 import { parseDateString, isDateFormat } from "@/lib/workbook/numfmt";
 import { OperationError, validateValue, type OperationOutcome } from "@/lib/workbook/operations";
-import type { CellValue, Sheet, Workbook } from "@/lib/workbook/types";
+import type { CellValue, Sheet, Workbook, WorkbookFileRecord } from "@/lib/workbook/types";
 import { SheetGrid, selectionRange, type GridSelection } from "./sheet-grid";
 import { downloadCsv, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
 import type { PendingPreview, SaveState } from "./use-workbook";
@@ -55,6 +56,7 @@ export function WorkbookPanel({
   discardPreview,
   setActiveSheet,
   addSheets,
+  files,
   onImportedFile,
   notify,
 }: {
@@ -74,7 +76,8 @@ export function WorkbookPanel({
   discardPreview: () => void;
   setActiveSheet: (id: string) => void;
   addSheets: (sheets: Sheet[]) => { notes: string[]; workbook: Workbook | null };
-  onImportedFile: (file: File, sheets: Sheet[], workbook: Workbook, notes: string[]) => Promise<void>;
+  files: WorkbookFileRecord[];
+  onImportedFile: (file: File, sheets: Sheet[], workbook: Workbook, notes: string[], contentHash: string) => Promise<void>;
   notify: (message: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -182,9 +185,21 @@ export function WorkbookPanel({
     setBusy("Importing…");
     try {
       const sheets = await readSpreadsheetFile(file);
+      const contentHash = await hashFileContent(file);
+      const duplicateIssues = findImportDuplicates(workbook, [{
+        fileName: file.name,
+        contentHash,
+        sheets,
+      }], files);
+      if (duplicateIssues.length && !window.confirm(
+        `Potential duplicates were found:\n\n${duplicateIssues.map((issue) => `• ${issue}`).join("\n")}\n\nAdd them anyway? Duplicate data will be kept.`,
+      )) {
+        notify("Import cancelled. No sheets were added.");
+        return;
+      }
       const result = addSheets(sheets);
       if (!result.workbook) throw new Error("The workbook is still loading.");
-      await onImportedFile(file, sheets, result.workbook, result.notes);
+      await onImportedFile(file, sheets, result.workbook, result.notes, contentHash);
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not read this file.");
     } finally {

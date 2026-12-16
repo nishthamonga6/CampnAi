@@ -14,6 +14,18 @@ export type TeamWorkspaceDocument = {
   updatedAt: Date;
 };
 
+export type WorkspaceScope = "personal" | "shared";
+
+type CsvFileChunkDocument = {
+  _id: string;
+  workspaceId: string;
+  fileId: string;
+  index: number;
+  total: number;
+  contentGzip: Binary;
+  updatedAt: Date;
+};
+
 export class MongoConfigurationError extends Error {
   constructor() {
     super("MongoDB is not configured. Add MONGODB_URI to the server environment, then redeploy. MONGODB_DB defaults to campnai.");
@@ -34,6 +46,50 @@ const CONNECT_TIMEOUT_MS = 5_000;
 
 export function teamWorkspaceId(email: string) {
   return createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
+}
+
+export function sharedWorkspaceId() {
+  return teamWorkspaceId("campnai:shared:main");
+}
+
+export async function workspaceIdForRequest(db: Db, email: string, url: string): Promise<string> {
+  if (new URL(url).searchParams.get("scope") !== "shared") return teamWorkspaceId(email);
+
+  const destinationId = sharedWorkspaceId();
+  const workspaces = db.collection<TeamWorkspaceDocument>("workspaces");
+  if (await workspaces.findOne({ _id: destinationId }, { projection: { _id: 1 } })) return destinationId;
+
+  const ownerEmail = process.env.CAMPNAI_TEAM_EMAIL?.trim().toLowerCase();
+  if (!ownerEmail || !ownerEmail.endsWith("@campnai.com")) return destinationId;
+  const sourceId = teamWorkspaceId(ownerEmail);
+  if (sourceId === destinationId) return destinationId;
+  const source = await workspaces.findOne({ _id: sourceId });
+  if (!source) return destinationId;
+
+  const sourceChunks = db.collection<CsvFileChunkDocument>("csv_file_chunks");
+  const destinationChunks = db.collection<CsvFileChunkDocument>("csv_file_chunks");
+  for await (const chunk of sourceChunks.find({ workspaceId: sourceId })) {
+    const id = `${destinationId}:${chunk.fileId}:${chunk.index}`;
+    await destinationChunks.updateOne(
+      { _id: id },
+      { $setOnInsert: { ...chunk, _id: id, workspaceId: destinationId } },
+      { upsert: true },
+    );
+  }
+
+  try {
+    await workspaces.insertOne({
+      _id: destinationId,
+      ...(source.workbookGzip ? { workbookGzip: source.workbookGzip } : {}),
+      ...(source.workbookId ? { workbookId: source.workbookId } : {}),
+      ...(source.cellCount !== undefined ? { cellCount: source.cellCount } : {}),
+      ...(source.files ? { files: source.files } : {}),
+      updatedAt: source.updatedAt,
+    });
+  } catch (error) {
+    if ((error as { code?: unknown })?.code !== 11000) throw error;
+  }
+  return destinationId;
 }
 
 export async function getMongoDb(): Promise<Db> {

@@ -150,11 +150,11 @@ function isUnavailable(error: unknown) {
   return error instanceof TypeError || (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError"));
 }
 
-export async function uploadOriginalFile(file: File, fileId: string): Promise<void> {
+export async function uploadOriginalFile(file: File, fileId: string, scope: "personal" | "shared" = "personal"): Promise<void> {
   const chunkSize = 1024 * 1024;
   const total = Math.ceil(file.size / chunkSize);
   for (let index = 0; index < total; index++) {
-    const response = await fetch("/api/csv-files/content", {
+    const response = await fetch(`/api/csv-files/content${scope === "shared" ? "?scope=shared" : ""}`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/octet-stream",
@@ -178,11 +178,15 @@ export async function uploadOriginalFile(file: File, fileId: string): Promise<vo
  * After a failure, remote calls are skipped for a minute instead of each
  * waiting for the server to time out.
  */
-export function createTeamStore(accountKey: string): WorkbookStore {
-  const browserStore = createBrowserStore(accountKey);
+export function createTeamStore(accountKey: string, scope: "personal" | "shared" = "personal"): WorkbookStore {
+  const scopedAccountKey = `${accountKey}:${scope}`;
+  const browserStore = createBrowserStore(scopedAccountKey);
+  const legacyBrowserStore = scope === "shared" ? createBrowserStore(accountKey) : null;
   let offline: { until: number; message: string } | null = null;
+  let legacyMigration: Promise<Workbook | null> | null = null;
   // Set while this browser holds workbook changes the shared database has not received yet.
-  const pendingKey = `pending:${accountKey}`;
+  const pendingKey = `pending:${scopedAccountKey}`;
+  const scopeQuery = scope === "shared" ? "?scope=shared" : "";
   const setPending = (value: boolean) =>
     withStore<unknown>("readwrite", (s) => (value ? s.put(true, pendingKey) : s.delete(pendingKey)) as IDBRequest<unknown>).then(
       () => undefined,
@@ -213,7 +217,7 @@ export function createTeamStore(accountKey: string): WorkbookStore {
   async function saveRemote(workbook: Workbook) {
     const body = await gzipJson(workbook);
     await remote((signal) =>
-      requestJson("/api/workbook", {
+      requestJson(`/api/workbook${scopeQuery}`, {
         method: "PUT",
         headers: { "Content-Type": "application/octet-stream", "X-Body-Encoding": "gzip" },
         body,
@@ -222,10 +226,63 @@ export function createTeamStore(accountKey: string): WorkbookStore {
     );
   }
 
+  async function migrateLegacyBrowserWorkspace(): Promise<Workbook | null> {
+    if (!legacyBrowserStore) return null;
+    const legacy = await legacyBrowserStore.load();
+    if (!legacy) return null;
+
+    const current = await remote((signal) =>
+      requestJson<{ workbook?: unknown }>("/api/workbook?scope=shared", { cache: "no-store", signal }),
+    );
+    const currentLocal = await browserStore.load();
+    let workbook: Workbook;
+    if (current.workbook !== null && current.workbook !== undefined) {
+      const saved = parseWorkbook(current.workbook);
+      if (!saved) throw new Error("MongoDB returned an invalid saved workbook. No local data was changed.");
+      if (saved.id !== legacy.id) {
+        if (currentLocal) return null;
+        await browserStore.save(saved);
+        return saved;
+      }
+      workbook = saved;
+    } else {
+      if (currentLocal) return null;
+      const parsed = parseWorkbook(legacy);
+      if (!parsed) throw new Error("The legacy workbook saved in this browser is invalid. No data was uploaded.");
+      workbook = parsed;
+      await saveRemote(workbook);
+    }
+
+    for (const file of await legacyBrowserStore.listFiles()) {
+      const migratedFile = { ...file, contentStored: false };
+      await remote((signal) =>
+        requestJson("/api/csv-files?scope=shared", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ file: migratedFile }),
+          signal,
+        }),
+      );
+      await browserStore.addFile(migratedFile);
+    }
+    await browserStore.save(workbook);
+    return workbook;
+  }
+
+  function ensureLegacyMigration() {
+    if (!legacyMigration) {
+      legacyMigration = migrateLegacyBrowserWorkspace().catch((error: unknown) => {
+        legacyMigration = null;
+        throw error;
+      });
+    }
+    return legacyMigration;
+  }
+
   return {
     async load() {
       const result = await remote((signal) =>
-        requestJson<{ workbook?: unknown }>("/api/workbook", { cache: "no-store", signal }),
+        requestJson<{ workbook?: unknown }>(`/api/workbook${scopeQuery}`, { cache: "no-store", signal }),
       );
 
       // Changes made here while the database was unreachable are uploaded, not discarded.
@@ -238,6 +295,9 @@ export function createTeamStore(accountKey: string): WorkbookStore {
           return workbook;
         }
       }
+
+      const migrated = await ensureLegacyMigration();
+      if (migrated) return migrated;
 
       if (result.workbook !== null && result.workbook !== undefined) {
         const workbook = parseWorkbook(result.workbook);
@@ -257,7 +317,9 @@ export function createTeamStore(accountKey: string): WorkbookStore {
       await saveRemote(workbook);
       return workbook;
     },
-    loadLocal: () => browserStore.loadLocal(),
+    async loadLocal() {
+      return await browserStore.loadLocal() ?? await legacyBrowserStore?.loadLocal() ?? null;
+    },
     async save(workbook) {
       await browserStore.save(workbook);
       try {
@@ -269,19 +331,23 @@ export function createTeamStore(accountKey: string): WorkbookStore {
       await setPending(false);
     },
     async listFiles() {
+      await ensureLegacyMigration();
       const result = await remote((signal) =>
-        requestJson<{ files?: unknown }>("/api/csv-files", { cache: "no-store", signal }),
+        requestJson<{ files?: unknown }>(`/api/csv-files${scopeQuery}`, { cache: "no-store", signal }),
       );
       if (!Array.isArray(result.files)) throw new Error("MongoDB returned an invalid CSV file list.");
       const files = result.files as WorkbookFileRecord[];
       for (const file of files) await browserStore.addFile(file);
       return files;
     },
-    listLocalFiles: () => browserStore.listLocalFiles(),
+    async listLocalFiles() {
+      const files = await browserStore.listLocalFiles();
+      return files.length || !legacyBrowserStore ? files : legacyBrowserStore.listLocalFiles();
+    },
     async addFile(file) {
       await browserStore.addFile(file);
       await remote((signal) =>
-        requestJson("/api/csv-files", {
+        requestJson(`/api/csv-files${scopeQuery}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ file }),
@@ -292,7 +358,7 @@ export function createTeamStore(accountKey: string): WorkbookStore {
     async removeFile(fileId) {
       // Delete from the shared workspace first, so a failed delete never looks successful.
       await remote((signal) =>
-        requestJson(`/api/csv-files?id=${encodeURIComponent(fileId)}`, { method: "DELETE", signal }),
+        requestJson(`/api/csv-files?id=${encodeURIComponent(fileId)}${scope === "shared" ? "&scope=shared" : ""}`, { method: "DELETE", signal }),
       );
       await browserStore.removeFile(fileId);
     },
@@ -308,8 +374,14 @@ export function createTeamStore(accountKey: string): WorkbookStore {
       }
 
       const legacyTurns = await browserStore.loadChat();
-      if (legacyTurns.length) await this.saveChat(legacyTurns);
-      return legacyTurns;
+      const turns = legacyTurns.length || !legacyBrowserStore
+        ? legacyTurns
+        : await legacyBrowserStore.loadChat();
+      if (turns.length) {
+        await browserStore.saveChat(turns);
+        await this.saveChat(turns);
+      }
+      return turns;
     },
     loadLocalChat: () => browserStore.loadLocalChat(),
     saveLocalChat: (turns) => browserStore.saveLocalChat(turns),
@@ -329,8 +401,8 @@ export function createTeamStore(accountKey: string): WorkbookStore {
 }
 
 /** Downloads the original contents of an uploaded file from the shared workspace. */
-export async function downloadOriginalFile(fileId: string): Promise<Blob> {
-  const response = await fetch(`/api/csv-files/content?id=${encodeURIComponent(fileId)}`, { cache: "no-store" });
+export async function downloadOriginalFile(fileId: string, scope: "personal" | "shared" = "personal"): Promise<Blob> {
+  const response = await fetch(`/api/csv-files/content?id=${encodeURIComponent(fileId)}${scope === "shared" ? "&scope=shared" : ""}`, { cache: "no-store" });
   if (!response.ok) {
     const failure = (await response.json().catch(() => ({}))) as { error?: string };
     throw new Error(failure.error ?? "The original file could not be downloaded.");

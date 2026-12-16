@@ -7,7 +7,7 @@ import {
   getMongoDb,
   logMongoError,
   MongoConfigurationError,
-  teamWorkspaceId,
+  workspaceIdForRequest,
   type TeamWorkspaceDocument,
 } from "@/lib/mongodb";
 import { parseWorkbook } from "@/lib/workbook/validate";
@@ -92,15 +92,16 @@ function databaseErrorResponse(error: unknown, action: "load" | "save") {
   );
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const session = await getTeamSession();
   if (!session) {
     return NextResponse.json({ error: "Sign in to load the team workbook." }, { status: 401 });
   }
 
   try {
-    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
-    const document = await collection.findOne({ _id: teamWorkspaceId(session.email) });
+    const db = await getMongoDb();
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const document = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId });
     const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
     return compressedJsonResponse({ workbook });
   } catch (error) {
@@ -142,8 +143,9 @@ export async function PUT(request: Request) {
 
   const cellCount = countCells(workbook);
   try {
-    const collection = (await getMongoDb()).collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
-    const workspaceId = teamWorkspaceId(session.email);
+    const db = await getMongoDb();
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
+    const collection = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
 
     // Never let a brand-new empty workbook (for example from a browser that could not read
     // the saved one) replace a saved workbook that has data. Edits keep the workbook id, so

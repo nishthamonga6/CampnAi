@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { isCampnaiEmail, normalizeAccountEmail } from "@/lib/account-auth";
 
 const SESSION_COOKIE = "campnai_team_session";
 const SESSION_DURATION_SECONDS = 60 * 60 * 12;
@@ -7,6 +8,7 @@ const SESSION_DURATION_SECONDS = 60 * 60 * 12;
 type SessionPayload = {
   email: string;
   expiresAt: number;
+  verifiedAccount: true;
 };
 
 function getSessionSecret() {
@@ -33,9 +35,11 @@ function equalsSafely(left: string, right: string) {
 }
 
 export async function createTeamSession(email: string) {
+  const normalizedEmail = normalizeAccountEmail(email);
+  if (!isCampnaiEmail(normalizedEmail)) throw new Error("CampnAi accounts must use an @campnai.com email address.");
   const expiresAt = Date.now() + SESSION_DURATION_SECONDS * 1000;
   const payload = Buffer.from(
-    JSON.stringify({ email, expiresAt } satisfies SessionPayload),
+    JSON.stringify({ email: normalizedEmail, expiresAt, verifiedAccount: true } satisfies SessionPayload),
   ).toString("base64url");
   const token = `${payload}.${signPayload(payload)}`;
 
@@ -71,17 +75,15 @@ export async function getTeamSession(): Promise<SessionPayload | null> {
       typeof parsed.email !== "string" ||
       !("expiresAt" in parsed) ||
       typeof parsed.expiresAt !== "number" ||
-      parsed.expiresAt <= Date.now()
+      !("verifiedAccount" in parsed) ||
+      parsed.verifiedAccount !== true ||
+      parsed.expiresAt <= Date.now() ||
+      !isCampnaiEmail(parsed.email)
     ) {
       return null;
     }
 
-    const configuredEmail = process.env.CAMPNAI_TEAM_EMAIL?.trim().toLowerCase();
-    if (!configuredEmail || parsed.email.toLowerCase() !== configuredEmail) {
-      return null;
-    }
-
-    return { email: parsed.email, expiresAt: parsed.expiresAt };
+    return { email: normalizeAccountEmail(parsed.email), expiresAt: parsed.expiresAt, verifiedAccount: true };
   } catch {
     return null;
   }

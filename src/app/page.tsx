@@ -7,7 +7,8 @@ import { useState, type FormEvent } from "react";
 export default function Home() {
   const router = useRouter();
   const [message, setMessage] = useState("");
-  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -19,10 +20,10 @@ export default function Home() {
 
     const data = new FormData(form);
     setMessage("");
-    setIsSigningIn(true);
+    setIsSubmitting(true);
 
     try {
-      const response = await fetch("/api/auth/login", {
+      const response = await fetch(authMode === "signin" ? "/api/auth/login" : "/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -30,18 +31,22 @@ export default function Home() {
           password: data.get("password"),
         }),
       });
-      const result = (await response.json()) as { error?: string };
+      const result = (await response.json()) as { error?: string; message?: string };
 
       if (!response.ok) {
         setMessage(result.error ?? "Unable to sign in. Please try again.");
         return;
       }
 
-      router.push("/dashboard");
+      if (authMode === "signup") {
+        setMessage(result.message ?? "Check your inbox for an email verification link.");
+      } else {
+        router.push("/dashboard");
+      }
     } catch {
       setMessage("Could not reach the sign-in service. Check your connection.");
     } finally {
-      setIsSigningIn(false);
+      setIsSubmitting(false);
     }
   }
 
@@ -56,7 +61,7 @@ export default function Home() {
           <BrandMark />
           <span className="brand-name">CampnAi</span>
         </Link>
-        <p className="topbar-note">Employee access · Shared team account</p>
+        <p className="topbar-note">Secure accounts for @campnai.com</p>
       </header>
 
       <main className="main">
@@ -87,11 +92,21 @@ export default function Home() {
         </section>
 
         <section className="auth-card" aria-labelledby="form-title">
-          <h2 id="form-title">Welcome back</h2>
+          <h2 id="form-title">{authMode === "signin" ? "Welcome back" : "Create your account"}</h2>
           <p className="card-subtitle">
-            Sign in with the temporary credentials shared with your team.
+            {authMode === "signin"
+              ? "Sign in to your CampnAi workspace."
+              : "Use your @campnai.com email. We'll send a link to verify it's yours."}
           </p>
 
+          <div className="tabs" role="tablist" aria-label="Account access">
+            <button type="button" className="tab" role="tab" aria-selected={authMode === "signin"} onClick={() => { setAuthMode("signin"); setMessage(""); }}>
+              Sign in
+            </button>
+            <button type="button" className="tab" role="tab" aria-selected={authMode === "signup"} onClick={() => { setAuthMode("signup"); setMessage(""); }}>
+              Sign up
+            </button>
+          </div>
           <form
             className="form"
             id="auth-form"
@@ -100,21 +115,21 @@ export default function Home() {
           >
             <div className="field">
               <label className="field-label" htmlFor="email">
-                Team email
+                CampnAi email
               </label>
               <input
                 id="email"
                 name="email"
                 type="email"
-                autoComplete="username"
-                placeholder="team@campnai.com"
+                autoComplete={authMode === "signin" ? "username" : "email"}
+                placeholder="you@campnai.com"
                 required
               />
             </div>
 
             <div className="field">
               <label className="field-label" htmlFor="password">
-                Password
+                {authMode === "signin" ? "Password" : "Create password"}
               </label>
               <div className="input-wrap">
                 <input
@@ -122,9 +137,9 @@ export default function Home() {
                   id="password"
                   name="password"
                   type="password"
-                  autoComplete="current-password"
-                  placeholder="Enter your team password"
-                  minLength={8}
+                  autoComplete={authMode === "signin" ? "current-password" : "new-password"}
+                  placeholder={authMode === "signin" ? "Enter your password" : "At least 12 characters"}
+                  minLength={authMode === "signin" ? 8 : 12}
                   required
                 />
                 <PasswordToggle inputId="password" />
@@ -132,22 +147,22 @@ export default function Home() {
             </div>
 
             <div className="form-options">
-              <span className="remember">For CampnAi employees</span>
-              <a
+              <span className="remember">{authMode === "signin" ? "For CampnAi employees" : "Email verification required"}</span>
+              {authMode === "signin" && <a
                 className="text-link"
                 href="mailto:hello@campnai.com?subject=Team%20account%20access"
               >
                 Need access?
-              </a>
+              </a>}
             </div>
 
             <button
               className="submit-button"
               type="submit"
-              disabled={isSigningIn}
+              disabled={isSubmitting}
             >
-              <span>{isSigningIn ? "Signing in…" : "Sign in"}</span>
-              {!isSigningIn && <ArrowIcon />}
+              <span>{isSubmitting ? "Please wait…" : authMode === "signin" ? "Sign in" : "Create account"}</span>
+              {!isSubmitting && authMode === "signin" && <ArrowIcon />}
             </button>
             <p className="form-message" role="alert" aria-live="polite">
               {message}
@@ -155,8 +170,7 @@ export default function Home() {
           </form>
 
           <p className="terms">
-            This is a shared temporary team login. Don&apos;t use it for
-            sensitive or personal accounts.
+            Your account data is stored in CampnAi. The Main shared workspace is visible to every verified @campnai.com user; My workspace is private.
           </p>
         </section>
       </main>

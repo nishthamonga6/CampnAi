@@ -208,6 +208,7 @@ export type WorkbookFileRecord = {
   sizeBytes: number;
   sheetIds: string[];
   uploadedAt: string;
+  contentHash?: string;
   contentStored?: boolean;
 };
 

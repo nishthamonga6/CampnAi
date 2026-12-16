@@ -6,6 +6,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import { parseA1, rangeToA1 } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
+import { findImportDuplicates, hashFileContent, type PendingImport } from "@/lib/workbook/import-duplicates";
 import { downloadOriginalFile, uploadOriginalFile } from "@/lib/workbook/store";
 import type { Workbook, WorkbookFileRecord } from "@/lib/workbook/types";
 import { AssistantPanel } from "./assistant-panel";
@@ -27,9 +28,32 @@ export default function DashboardClient({
   email: string;
   aiProvider: AIProvider;
 }) {
+  const [workspaceMode, setWorkspaceMode] = useState<"shared" | "personal">("shared");
+  return (
+    <DashboardWorkspace
+      key={`${email.toLowerCase()}:${workspaceMode}`}
+      email={email}
+      aiProvider={aiProvider}
+      workspaceMode={workspaceMode}
+      setWorkspaceMode={setWorkspaceMode}
+    />
+  );
+}
+
+function DashboardWorkspace({
+  email,
+  aiProvider,
+  workspaceMode,
+  setWorkspaceMode,
+}: {
+  email: string;
+  aiProvider: AIProvider;
+  workspaceMode: "shared" | "personal";
+  setWorkspaceMode: (mode: "shared" | "personal") => void;
+}) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
-  const book = useWorkbook(email.toLowerCase());
+  const book = useWorkbook(email.toLowerCase(), workspaceMode);
   const [selectionState, setSelectionState] = useState<{ sheetId: string | undefined; value: GridSelection }>({
     sheetId: undefined,
     value: START,
@@ -95,6 +119,7 @@ export default function DashboardClient({
     sheets: Awaited<ReturnType<typeof readSpreadsheetFile>>,
     updatedWorkbook: NonNullable<typeof workbook>,
     notes: string[],
+    contentHash: string,
   ) {
     const record: WorkbookFileRecord = {
       id: crypto.randomUUID(),
@@ -107,6 +132,7 @@ export default function DashboardClient({
       sizeBytes: file.size,
       sheetIds: sheets.map((importedSheet) => importedSheet.id),
       uploadedAt: new Date().toISOString(),
+      contentHash,
     };
     let workbookSyncError = "";
     try {
@@ -153,7 +179,7 @@ export default function DashboardClient({
     setFiles((current) => [record, ...current.filter((item) => item.id !== record.id)].slice(0, 200));
     setFileError("");
     try {
-      await uploadOriginalFile(file, record.id);
+      await uploadOriginalFile(file, record.id, workspaceMode);
       setFiles((current) => current.map((item) => item.id === record.id ? { ...item, contentStored: true } : item));
       setNotice(`Saved ${file.name}, its original file contents, and its sheet data to the shared workspace.${notes.length ? ` ${notes.join(" ")}` : ""}`);
     } catch (error) {
@@ -175,19 +201,32 @@ export default function DashboardClient({
     setIsLoading(true);
     try {
       // Read every file first, then add all of their sheets in one step so no tab is lost.
-      const read: Array<{ file: File; sheets: Awaited<ReturnType<typeof readSpreadsheetFile>> }> = [];
+      const read: Array<PendingImport & { file: File }> = [];
       const failed: string[] = [];
       for (const file of list.slice(0, 20)) {
         try {
-          read.push({ file, sheets: await readSpreadsheetFile(file) });
+          read.push({
+            file,
+            fileName: file.name,
+            contentHash: await hashFileContent(file),
+            sheets: await readSpreadsheetFile(file),
+          });
         } catch (error) {
           failed.push(`${file.name}: ${error instanceof Error ? error.message : "could not be read."}`);
         }
       }
       if (!read.length) throw new Error(failed.join(" "));
+      if (!workbook) throw new Error("The workbook is still loading.");
+      const duplicateIssues = findImportDuplicates(workbook, read, files);
+      if (duplicateIssues.length && !window.confirm(
+        `Potential duplicates were found:\n\n${duplicateIssues.map((issue) => `• ${issue}`).join("\n")}\n\nAdd them anyway? Duplicate data will be kept.`,
+      )) {
+        setNotice("Import cancelled. No sheets were added.");
+        return;
+      }
       const result = book.addSheets(read.flatMap((entry) => entry.sheets));
       if (!result.workbook) throw new Error("The workbook is still loading.");
-      for (const entry of read) await registerImportedFile(entry.file, entry.sheets, result.workbook, result.notes);
+      for (const entry of read) await registerImportedFile(entry.file, entry.sheets, result.workbook, result.notes, entry.contentHash);
       const tabCount = read.reduce((total, entry) => total + entry.sheets.length, 0);
       if (read.length > 1 || tabCount > 1 || failed.length) {
         setNotice(
@@ -290,13 +329,28 @@ export default function DashboardClient({
 
   /** Rebuilds the sheets of a listed file from its saved original when they are missing from the workbook. */
   async function restoreFile(file: WorkbookFileRecord) {
+    if (!workbook) {
+      setNotice("The workbook is still loading.");
+      return;
+    }
     setIsLoading(true);
     setNotice(`Restoring ${file.name} from the shared workspace…`);
     try {
-      const blob = await downloadOriginalFile(file.id);
+      const blob = await downloadOriginalFile(file.id, workspaceMode);
       const sheets = await readSpreadsheetFile(new File([blob], file.name, { type: blob.type }));
       // Reuse the ids in the file record so the listing points at the restored sheets.
       const restored = sheets.map((sheet, index) => ({ ...sheet, id: file.sheetIds[index] ?? sheet.id }));
+      const duplicateIssues = findImportDuplicates(
+        workbook,
+        [{ fileName: file.name, contentHash: file.contentHash ?? "", sheets: restored }],
+        files.filter((item) => item.id !== file.id),
+      );
+      if (duplicateIssues.length && !window.confirm(
+        `Potential duplicates were found:\n\n${duplicateIssues.map((issue) => `• ${issue}`).join("\n")}\n\nRestore them anyway? Duplicate data will be kept.`,
+      )) {
+        setNotice("Restore cancelled. No sheets were added.");
+        return;
+      }
       const result = book.addSheets(restored);
       if (!result.workbook) throw new Error("The workbook is still loading.");
       setNotice(`Restored ${file.name} from its saved original.`);
@@ -558,7 +612,15 @@ export default function DashboardClient({
           <div className="breadcrumbs">
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <strong>Upload &amp; Search</strong>
+            <strong>{workspaceMode === "shared" ? "Main shared content" : "My workspace"}</strong>
+          </div>
+          <div className="workspace-switch" role="group" aria-label="Choose workspace">
+            <button type="button" aria-pressed={workspaceMode === "shared"} onClick={() => setWorkspaceMode("shared")}>
+              Main shared
+            </button>
+            <button type="button" aria-pressed={workspaceMode === "personal"} onClick={() => setWorkspaceMode("personal")}>
+              My workspace
+            </button>
           </div>
           <div className="secure-badge">
             <LockIcon />
@@ -572,10 +634,12 @@ export default function DashboardClient({
         <section className="dashboard-content">
           <div className="dashboard-heading">
             <div>
-              <p className="dashboard-eyebrow">TEAM WORKSPACE</p>
+              <p className="dashboard-eyebrow">{workspaceMode === "shared" ? "SHARED TEAM WORKSPACE" : "PRIVATE WORKSPACE"}</p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
-                Add a CSV and quickly find the CampnAi data you need.
+                {workspaceMode === "shared"
+                  ? "Changes here are visible to everyone in the @campnai.com workspace."
+                  : "Your uploads and edits here are private to your account."}
               </p>
             </div>
             <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>
@@ -828,6 +892,7 @@ export default function DashboardClient({
                     discardPreview={book.discardPreview}
                     setActiveSheet={book.setActiveSheet}
                     addSheets={book.addSheets}
+                    files={files}
                     onImportedFile={registerImportedFile}
                     notify={setNotice}
                   />
