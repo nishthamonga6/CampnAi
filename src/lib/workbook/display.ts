@@ -109,14 +109,14 @@ function isTruthy(value: FormulaValue) {
   return false;
 }
 
-export function bandFill(sheet: Sheet, row: number, col: number): string | undefined {
+export function bandFill(sheet: Sheet, row: number, col: number, used?: RangeRef | null): string | undefined {
   const banding = sheet.banding;
   if (!banding) return undefined;
   const first = lettersToCol(banding.firstColumn);
   const last = lettersToCol(banding.lastColumn);
   if (col < first || col > last || row < banding.headerRow) return undefined;
-  const used = usedRange(sheet);
-  if (used && row > used.r2) return undefined;
+  const bounds = used === undefined ? usedRange(sheet) : used;
+  if (bounds && row > bounds.r2) return undefined;
   const dataIndex = row - banding.headerRow + 1;
   return dataIndex % 2 === 1 ? banding.oddFill : banding.evenFill;
 }
@@ -130,6 +130,7 @@ type CompiledRule = {
 
 export function buildSheetView(workbook: Workbook, sheet: Sheet, calculator = createCalculator(workbook)): SheetView {
   const bounds = { rowCount: sheet.rowCount, colCount: sheet.colCount };
+  const used = sheet.banding ? usedRange(sheet) : null;
   const value = (row: number, col: number): FormulaValue => {
     const cell = getCell(sheet, row, col);
     if (!cell) return null;
@@ -187,7 +188,7 @@ export function buildSheetView(workbook: Workbook, sheet: Sheet, calculator = cr
   const display = (row: number, col: number): CellDisplay => {
     const cell = getCell(sheet, row, col);
     const columnStyle = sheet.columnStyles[colToLetters(col)];
-    const band = bandFill(sheet, row, col);
+    const band = bandFill(sheet, row, col, used);
     let style: CellStyle | undefined = columnStyle;
     if (band && !(cell?.s?.fill)) style = { ...(style ?? {}), fill: band };
     if (cell?.s) style = { ...(style ?? {}), ...cell.s };

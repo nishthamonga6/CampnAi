@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type DragEvent } from "react";
 import { parseA1, rangeToA1 } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
@@ -46,6 +46,7 @@ export default function DashboardClient({
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const deferredSearch = useDeferredValue(search);
 
   const workbook = book.workbook;
   const sheet = book.activeSheet;
@@ -339,10 +340,26 @@ export default function DashboardClient({
     [committed],
   );
 
-  const preview = useMemo(() => {
-    if (!workbook || !sheet) return { headers: [], headerStyles: [] as CSSProperties[], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
+  const previewIndex = useMemo(() => {
+    if (!workbook || !sheet) {
+      return {
+        headers: [],
+        headerStyles: [] as CSSProperties[],
+        rows: [] as Array<{ key: number; values: string[] }>,
+        columns: [] as number[],
+        view: null,
+      };
+    }
     const used = usedRange(sheet);
-    if (!used) return { headers: [], headerStyles: [] as CSSProperties[], rows: [] as PreviewRow[], totalRows: 0, matchCount: 0, columns: 0 };
+    if (!used) {
+      return {
+        headers: [],
+        headerStyles: [] as CSSProperties[],
+        rows: [] as Array<{ key: number; values: string[] }>,
+        columns: [] as number[],
+        view: null,
+      };
+    }
 
     const view = buildSheetView(workbook, sheet);
     const headerRow = Math.max(0, Math.min(used.r2, detectHeaderRow(sheet) - 1));
@@ -356,27 +373,43 @@ export default function DashboardClient({
       if (cell && cell.row > headerRow && cell.row <= used.r2) dataRowIndexes.add(cell.row);
     }
 
-    const query = search.trim().toLowerCase();
-    const rows: PreviewRow[] = [];
-    let totalRows = 0;
-    let matchCount = 0;
+    const rows: Array<{ key: number; values: string[] }> = [];
     for (const row of [...dataRowIndexes].sort((a, b) => a - b)) {
       const displays = columns.map((col) => view.display(row, col));
       const values = displays.map((display) => display.text);
       if (values.every((value) => !value)) continue;
-      totalRows++;
-      if (query && !values.some((value) => value.toLowerCase().includes(query))) continue;
-      matchCount++;
-      if (rows.length < PREVIEW_LIMIT) {
-        rows.push({
-          key: row,
-          values,
-          styles: displays.map((display) => cellCss(display.style, display.isNumber, display.isError)),
-        });
-      }
+      rows.push({ key: row, values });
     }
-    return { headers, headerStyles, rows, totalRows, matchCount, columns: columns.length };
-  }, [workbook, sheet, search]);
+    return { headers, headerStyles, rows, columns, view };
+  }, [workbook, sheet]);
+
+  const preview = useMemo(() => {
+    const query = deferredSearch.trim().toLowerCase();
+    const rows: PreviewRow[] = [];
+    let matchCount = 0;
+    for (const row of previewIndex.rows) {
+      if (query && !row.values.some((value) => value.toLowerCase().includes(query))) continue;
+      matchCount++;
+      const view = previewIndex.view;
+      if (rows.length >= PREVIEW_LIMIT || !view) continue;
+      rows.push({
+        key: row.key,
+        values: row.values,
+        styles: previewIndex.columns.map((col) => {
+          const display = view.display(row.key, col);
+          return cellCss(display.style, display.isNumber, display.isError);
+        }),
+      });
+    }
+    return {
+      headers: previewIndex.headers,
+      headerStyles: previewIndex.headerStyles,
+      rows,
+      totalRows: previewIndex.rows.length,
+      matchCount,
+      columns: previewIndex.columns.length,
+    };
+  }, [previewIndex, deferredSearch]);
 
   const activeUsed = sheet ? usedRange(sheet) : null;
   const dataRows = preview.totalRows;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useDeferredValue, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { colToLetters, parseRange, rangeContains, rangeToA1, toA1, type RangeRef } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, getCell, usedRange } from "@/lib/workbook/model";
@@ -82,9 +82,11 @@ export function WorkbookPanel({
   const [formulaDraft, setFormulaDraft] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [busy, setBusy] = useState("");
+  const deferredQuery = useDeferredValue(query);
 
   const readOnly = locked || !!preview;
   const view = useMemo(() => buildSheetView(workbook, sheet), [workbook, sheet]);
+  const used = useMemo(() => usedRange(sheet), [sheet]);
   const range = selectionRange(selection);
   const rangeText = rangeToA1(range);
   const activeCell = getCell(sheet, selection.focus.row, selection.focus.col);
@@ -93,9 +95,8 @@ export function WorkbookPanel({
   const rawActive = activeCell?.f ?? (activeCell?.v === undefined || activeCell?.v === null ? "" : String(activeCell.v));
 
   const searchHidden = useMemo(() => {
-    const text = query.trim().toLowerCase();
+    const text = deferredQuery.trim().toLowerCase();
     if (!text) return null;
-    const used = usedRange(sheet);
     if (!used) return null;
     const headerRow = detectHeaderRow(sheet);
     const hidden = new Set<number>();
@@ -111,8 +112,10 @@ export function WorkbookPanel({
       if (!match) hidden.add(row);
     }
     return hidden;
-  }, [query, sheet, view]);
-  const matchCount = searchHidden ? Math.max(0, (usedRange(sheet)?.r2 ?? 0) + 1 - detectHeaderRow(sheet) - [...searchHidden].filter((r) => r <= (usedRange(sheet)?.r2 ?? 0)).length) : null;
+  }, [deferredQuery, sheet, used, view]);
+  const matchCount = searchHidden && used
+    ? Math.max(0, used.r2 + 1 - detectHeaderRow(sheet) - [...searchHidden].filter((row) => row <= used.r2).length)
+    : null;
 
   function run(tool: string, input: Record<string, unknown>, quiet = true) {
     try {
