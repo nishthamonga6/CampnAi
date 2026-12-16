@@ -54,13 +54,37 @@ export function sharedWorkspaceId() {
   return teamWorkspaceId("campnai:shared:main");
 }
 
-/**
- * The team login uses the shared team workspace; every other account gets its
- * own workspace. Decided on the server from the signed-in email, never from the request.
- */
-export async function workspaceIdForRequest(db: Db, email: string): Promise<string> {
-  if (!isTeamAccount(email)) return teamWorkspaceId(email);
+export const TEAM_VIEW_ONLY_MESSAGE =
+  "Team sheets are view-only. Use Publish to team on one of your own files to share it.";
 
+/** The reply for a member who tries to change the team workspace. */
+export function teamViewOnlyResponse() {
+  return Response.json({ error: TEAM_VIEW_ONLY_MESSAGE }, { status: 403 });
+}
+
+/**
+ * Picks the workspace for a request from the signed-in email, never from who
+ * the request claims to be:
+ * - the team login always uses the shared team workspace;
+ * - any other account uses its own workspace, or, with ?scope=team, reads the
+ *   team workspace. Members cannot write to it: null means "refuse".
+ */
+export async function workspaceIdForRequest(
+  db: Db,
+  email: string,
+  url: string,
+  access: "read" | "write",
+): Promise<string | null> {
+  if (!isTeamAccount(email)) {
+    if (new URL(url).searchParams.get("scope") !== "team") return teamWorkspaceId(email);
+    if (access === "write") return null;
+    return teamWorkspaceIdSeeded(db);
+  }
+  return teamWorkspaceIdSeeded(db);
+}
+
+/** The shared team workspace id, first copying the legacy team account's data into it if needed. */
+export async function teamWorkspaceIdSeeded(db: Db): Promise<string> {
   const destinationId = sharedWorkspaceId();
   const workspaces = db.collection<TeamWorkspaceDocument>("workspaces");
   if (await workspaces.findOne({ _id: destinationId }, { projection: { _id: 1 } })) return destinationId;

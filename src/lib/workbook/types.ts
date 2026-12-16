@@ -211,6 +211,9 @@ export type WorkbookFileRecord = {
   contentHash?: string;
   contentStored?: boolean;
   workspaceScope?: "personal" | "shared";
+  /** Set on team files copied from a member's workspace with Publish to team. */
+  publishedBy?: string;
+  publishedAt?: string;
 };
 
 export const DEFAULT_COL_WIDTH = 110;

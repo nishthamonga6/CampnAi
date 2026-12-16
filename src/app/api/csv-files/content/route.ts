@@ -7,6 +7,7 @@ import {
   getMongoDb,
   logMongoError,
   MongoConfigurationError,
+  teamViewOnlyResponse,
   workspaceIdForRequest,
   type TeamWorkspaceDocument,
 } from "@/lib/mongodb";
@@ -64,7 +65,8 @@ export async function PUT(request: Request) {
 
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email);
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url, "write");
+    if (!workspaceId) return teamViewOnlyResponse();
     const workspaces = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
     const workspace = await workspaces.findOne(
       { _id: workspaceId, "files.id": fileId },
@@ -125,7 +127,8 @@ export async function GET(request: Request) {
 
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email);
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url, "read");
+    if (!workspaceId) return teamViewOnlyResponse();
     const workspace = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne(
       { _id: workspaceId, "files.id": fileId },
       { projection: { files: 1 } },

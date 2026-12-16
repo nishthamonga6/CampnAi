@@ -2489,6 +2489,13 @@ h1 {
   white-space: nowrap;
 }
 
+.sidebar-file-author {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: #8a96a8;
+  font-size: 10px;
+}
+
 .sidebar-file-button:hover,
 .sidebar-file-button.selected {
   color: #075fd0;

@@ -212,10 +212,16 @@ export async function uploadOriginalFile(file: File, fileId: string, scope: "per
  * After a failure, remote calls are skipped for a minute instead of each
  * waiting for the server to time out.
  */
-export function createTeamStore(accountKey: string, scope: "personal" | "shared" = "personal"): WorkbookStore {
-  const scopedAccountKey = `${accountKey}:${scope}`;
+export function createTeamStore(
+  accountKey: string,
+  scope: "personal" | "shared" = "personal",
+  options: { teamView?: boolean } = {},
+): WorkbookStore {
+  // teamView: a member reading the team workspace (view-only, never migrates browser data into it).
+  const teamView = options.teamView === true;
+  const scopedAccountKey = teamView ? `${accountKey}:team` : `${accountKey}:${scope}`;
   const browserStore = createBrowserStore(scopedAccountKey);
-  const legacyBrowserStore = scope === "shared" ? createBrowserStore(accountKey) : null;
+  const legacyBrowserStore = scope === "shared" && !teamView ? createBrowserStore(accountKey) : null;
   let offline: { until: number; message: string } | null = null;
   let legacyMigration: Promise<Workbook | null> | null = null;
   const revisions: Record<WorkspaceScope, number> = { personal: 0, shared: 0 };
@@ -226,7 +232,8 @@ export function createTeamStore(accountKey: string, scope: "personal" | "shared"
   let sharedFileIds = new Set<string>();
   // Set while this browser holds workbook changes the shared database has not received yet.
   const pendingKey = `pending:${scopedAccountKey}`;
-  const scopeQuery = (workspaceScope: WorkspaceScope) => workspaceScope === "shared" ? "?scope=shared" : "";
+  const sharedQuery = teamView ? "?scope=team" : "?scope=shared";
+  const scopeQuery = (workspaceScope: WorkspaceScope) => workspaceScope === "shared" ? sharedQuery : "";
   const setPending = (value: boolean) =>
     withStore<unknown>("readwrite", (s) => (value ? s.put(true, pendingKey) : s.delete(pendingKey)) as IDBRequest<unknown>).then(
       () => undefined,
@@ -584,8 +591,9 @@ export function createTeamStore(accountKey: string, scope: "personal" | "shared"
 }
 
 /** Downloads the original contents of an uploaded file from the shared workspace. */
-export async function downloadOriginalFile(fileId: string, scope: "personal" | "shared" = "personal"): Promise<Blob> {
-  const response = await fetch(`/api/csv-files/content?id=${encodeURIComponent(fileId)}${scope === "shared" ? "&scope=shared" : ""}`, { cache: "no-store" });
+export async function downloadOriginalFile(fileId: string, scope: "personal" | "shared" | "team" = "personal"): Promise<Blob> {
+  const query = scope === "shared" ? "&scope=shared" : scope === "team" ? "&scope=team" : "";
+  const response = await fetch(`/api/csv-files/content?id=${encodeURIComponent(fileId)}${query}`, { cache: "no-store" });
   if (!response.ok) {
     const failure = (await response.json().catch(() => ({}))) as { error?: string };
     throw new Error(failure.error ?? "The original file could not be downloaded.");

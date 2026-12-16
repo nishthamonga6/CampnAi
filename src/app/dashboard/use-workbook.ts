@@ -26,8 +26,8 @@ export type AddSheetsResult = { notes: string[]; workbook: Workbook | null };
 
 type History = { past: Workbook[]; present: Workbook | null; future: Workbook[] };
 
-export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "personal") {
-  const store = useMemo<WorkbookStore>(() => createTeamStore(accountKey, scope), [accountKey, scope]);
+export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "personal", teamView = false) {
+  const store = useMemo<WorkbookStore>(() => createTeamStore(accountKey, scope, { teamView }), [accountKey, scope, teamView]);
   const [history, setHistory] = useState<History>({ past: [], present: null, future: [] });
   const [preview, setPreview] = useState<PendingPreview | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");

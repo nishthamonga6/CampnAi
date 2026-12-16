@@ -31,15 +31,20 @@ export default function DashboardClient({
   isTeamAccount: boolean;
 }) {
   // The server picks the workspace from the signed-in email: the team login gets
-  // the shared team workspace, every other account its own.
+  // the shared team workspace, every other account its own. Members can also
+  // open the team workspace view-only.
   const workspaceMode = "shared" as const;
+  const [view, setView] = useState<"mine" | "team">("mine");
+  const teamView = !isTeamAccount && view === "team";
   return (
     <DashboardWorkspace
-      key={`${email.toLowerCase()}:${workspaceMode}`}
+      key={`${email.toLowerCase()}:${workspaceMode}:${teamView ? "team" : "mine"}`}
       email={email}
       aiProvider={aiProvider}
       workspaceMode={workspaceMode}
       isTeamAccount={isTeamAccount}
+      teamView={teamView}
+      onViewChange={isTeamAccount ? undefined : setView}
     />
   );
 }
@@ -49,15 +54,20 @@ function DashboardWorkspace({
   aiProvider,
   workspaceMode,
   isTeamAccount,
+  teamView,
+  onViewChange,
 }: {
   email: string;
   aiProvider: AIProvider;
   workspaceMode: "shared" | "personal";
   isTeamAccount: boolean;
+  /** A member looking at the team workspace: everything is view-only. */
+  teamView: boolean;
+  onViewChange?: (view: "mine" | "team") => void;
 }) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
-  const book = useWorkbook(email.toLowerCase(), workspaceMode);
+  const book = useWorkbook(email.toLowerCase(), workspaceMode, teamView);
   const [selectionState, setSelectionState] = useState<{ sheetId: string | undefined; value: GridSelection }>({
     sheetId: undefined,
     value: START,
@@ -73,6 +83,7 @@ function DashboardWorkspace({
   const [isFetchingLink, setIsFetchingLink] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
+  const [publishingFileId, setPublishingFileId] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const deferredSearch = useDeferredValue(search);
 
@@ -338,8 +349,38 @@ function DashboardWorkspace({
     setNotice("");
   }
 
+  /** Copies one of this member's files to the team workspace; publishing again replaces the team copy. */
+  async function publishFile(file: WorkbookFileRecord) {
+    if (book.saveState === "saving" || book.saveState === "local" || book.saveState === "error") {
+      setNotice("Wait until your latest changes are saved, then publish again.");
+      return;
+    }
+    if (!window.confirm(
+      `Publish ${file.name} to the team sheets?\n\nEveryone with a @campnai.com account will see it. Later edits stay private until you publish again, which replaces the team copy.`,
+    )) return;
+    setPublishingFileId(file.id);
+    try {
+      const response = await fetch("/api/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileId: file.id }),
+      });
+      const result = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Could not publish the file.");
+      setNotice(`Published ${file.name} to the team sheets. Publish again any time to update the team copy.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not publish the file.");
+    } finally {
+      setPublishingFileId(null);
+    }
+  }
+
   /** Rebuilds the sheets of a listed file from its saved original when they are missing from the workbook. */
   async function restoreFile(file: WorkbookFileRecord) {
+    if (teamView) {
+      setNotice(`${file.name} has no sheets in the team workbook. Ask the team account to restore it.`);
+      return;
+    }
     if (!workbook) {
       setNotice("The workbook is still loading.");
       return;
@@ -573,7 +614,22 @@ function DashboardWorkspace({
                       >
                         <FileIcon />
                         <span>{file.name}</span>
+                        {file.publishedBy && (
+                          <small className="sidebar-file-author">by {file.publishedBy.split("@")[0]}</small>
+                        )}
                       </button>
+                      {!isTeamAccount && !teamView && (
+                        <button
+                          className="sidebar-file-download-icon"
+                          type="button"
+                          title={`Publish ${file.name} to the team sheets`}
+                          aria-label={`Publish ${file.name} to the team sheets`}
+                          disabled={publishingFileId !== null || deletingFileId !== null}
+                          onClick={() => void publishFile(file)}
+                        >
+                          <PublishIcon />
+                        </button>
+                      )}
                       <button
                         className="sidebar-file-download-icon"
                         type="button"
@@ -584,26 +640,32 @@ function DashboardWorkspace({
                       >
                         <DownloadIcon />
                       </button>
-                      <button
-                        className="sidebar-file-delete"
-                        type="button"
-                        title={`Delete ${file.name}`}
-                        aria-label={`Delete ${file.name}`}
-                        disabled={deletingFileId !== null}
-                        onClick={() => void deleteFile(file)}
-                      >
-                        <TrashIcon />
-                      </button>
+                      {!teamView && (
+                        <button
+                          className="sidebar-file-delete"
+                          type="button"
+                          title={`Delete ${file.name}`}
+                          aria-label={`Delete ${file.name}`}
+                          disabled={deletingFileId !== null}
+                          onClick={() => void deleteFile(file)}
+                        >
+                          <TrashIcon />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))
               ) : (
-                <p className="sidebar-files-empty">Uploaded files will appear here.</p>
+                <p className="sidebar-files-empty">
+                  {teamView ? "The team hasn't added any files yet." : "Uploaded files will appear here."}
+                </p>
               )}
-              <button type="button" className="sidebar-upload-button" onClick={() => fileInput.current?.click()}>
-                <UploadIcon />
-                Upload a file
-              </button>
+              {!teamView && (
+                <button type="button" className="sidebar-upload-button" onClick={() => fileInput.current?.click()}>
+                  <UploadIcon />
+                  Upload a file
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -624,8 +686,18 @@ function DashboardWorkspace({
           <div className="breadcrumbs">
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <strong>{isTeamAccount ? "Team workspace" : "My workspace"}</strong>
+            <strong>{isTeamAccount ? "Team workspace" : teamView ? "Team sheets" : "My workspace"}</strong>
           </div>
+          {onViewChange && (
+            <div className="workspace-switch" role="group" aria-label="Choose workspace">
+              <button type="button" aria-pressed={!teamView} onClick={() => onViewChange("mine")}>
+                My workspace
+              </button>
+              <button type="button" aria-pressed={teamView} onClick={() => onViewChange("team")}>
+                Team sheets
+              </button>
+            </div>
+          )}
           <div className="secure-badge">
             <LockIcon />
             <span>
@@ -638,15 +710,19 @@ function DashboardWorkspace({
         <section className="dashboard-content">
           <div className="dashboard-heading">
             <div>
-              <p className="dashboard-eyebrow">{isTeamAccount ? "SHARED TEAM WORKSPACE" : "PERSONAL WORKSPACE"}</p>
+              <p className="dashboard-eyebrow">
+                {isTeamAccount ? "SHARED TEAM WORKSPACE" : teamView ? "TEAM SHEETS · VIEW ONLY" : "PERSONAL WORKSPACE"}
+              </p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
                 {isTeamAccount
-                  ? "Changes here are visible to everyone using the team login."
-                  : "Your uploads and changes are private to your account."}
+                  ? "Everyone with a @campnai.com account can view these sheets."
+                  : teamView
+                    ? "Sheets shared by the team. You can view, search, and download them, but not change them."
+                    : "Your uploads and changes are private. Use the publish button next to a file to share it on the team sheets."}
               </p>
             </div>
-            <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>
+            {!teamView && <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>}
           </div>
 
           <div className="stats-grid" aria-label="CSV summary">
@@ -675,7 +751,7 @@ function DashboardWorkspace({
             </div>
           </div>
 
-          <section className="workspace-card upload-card" aria-labelledby="upload-title">
+          {!teamView && <section className="workspace-card upload-card" aria-labelledby="upload-title">
             <div className="section-heading">
               <div>
                 <h2 id="upload-title">Your CampnAi data here</h2>
@@ -740,9 +816,11 @@ function DashboardWorkspace({
             </form>
             <p className="privacy-note">
               <LockIcon />
-              With MongoDB configured, your file and sheet data are shared with the team. The AI assistant receives workbook context only when you ask.
+              {isTeamAccount
+                ? "Files here appear on every @campnai.com account's Team sheets view. The AI assistant receives workbook context only when you ask."
+                : "Your files stay private until you publish them. The AI assistant receives workbook context only when you ask."}
             </p>
-          </section>
+          </section>}
 
           {shownNotice && (
             <p className="workspace-notice" role="status" aria-live="polite">
@@ -852,7 +930,7 @@ function DashboardWorkspace({
                 )}
               </section>
 
-              {committed && (
+              {committed && !teamView && (
                 <div id="ai-automator">
                   <AssistantPanel
                     aiProvider={aiProvider}
@@ -884,7 +962,7 @@ function DashboardWorkspace({
                     sheet={sheet}
                     preview={book.preview}
                     saveState={book.saveState}
-                    locked={aiBusy}
+                    locked={aiBusy || teamView}
                     canUndo={book.canUndo}
                     canRedo={book.canRedo}
                     selection={selection}
@@ -1008,6 +1086,15 @@ function UploadIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M12 15V4m0 0L7.8 8.2M12 4l4.2 4.2M5 14.5v4.2c0 .7.6 1.3 1.3 1.3h11.4c.7 0 1.3-.6 1.3-1.3v-4.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function PublishIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="9" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M3.5 19c.6-3.1 2.8-5 5.5-5s4.9 1.9 5.5 5M17 8v7m-3.5-3.5h7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
     </svg>
   );
 }

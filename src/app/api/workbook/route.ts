@@ -7,6 +7,7 @@ import {
   getMongoDb,
   logMongoError,
   MongoConfigurationError,
+  teamViewOnlyResponse,
   workspaceIdForRequest,
   type TeamWorkspaceDocument,
 } from "@/lib/mongodb";
@@ -103,7 +104,7 @@ function databaseErrorResponse(error: unknown, action: "load" | "save") {
   );
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const session = await getTeamSession();
   if (!session) {
     return NextResponse.json({ error: "Sign in to load the team workbook." }, { status: 401 });
@@ -111,7 +112,8 @@ export async function GET() {
 
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email);
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url, "read");
+    if (!workspaceId) return teamViewOnlyResponse();
     const document = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId });
     const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
     return compressedJsonResponse({ workbook, revision: document?.revision ?? 0 });
@@ -164,7 +166,8 @@ export async function PUT(request: Request) {
   }
   try {
     const db = await getMongoDb();
-    const workspaceId = await workspaceIdForRequest(db, session.email);
+    const workspaceId = await workspaceIdForRequest(db, session.email, request.url, "write");
+    if (!workspaceId) return teamViewOnlyResponse();
     const collection = db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION);
 
     // Never let a brand-new empty workbook (for example from a browser that could not read
