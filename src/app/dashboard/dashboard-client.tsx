@@ -28,14 +28,13 @@ export default function DashboardClient({
   email: string;
   aiProvider: AIProvider;
 }) {
-  const [workspaceMode, setWorkspaceMode] = useState<"shared" | "personal">("shared");
+  const workspaceMode = "shared" as const;
   return (
     <DashboardWorkspace
       key={`${email.toLowerCase()}:${workspaceMode}`}
       email={email}
       aiProvider={aiProvider}
       workspaceMode={workspaceMode}
-      setWorkspaceMode={setWorkspaceMode}
     />
   );
 }
@@ -44,12 +43,10 @@ function DashboardWorkspace({
   email,
   aiProvider,
   workspaceMode,
-  setWorkspaceMode,
 }: {
   email: string;
   aiProvider: AIProvider;
   workspaceMode: "shared" | "personal";
-  setWorkspaceMode: (mode: "shared" | "personal") => void;
 }) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -620,15 +617,7 @@ function DashboardWorkspace({
           <div className="breadcrumbs">
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <strong>{workspaceMode === "shared" ? "Main shared content" : "My workspace"}</strong>
-          </div>
-          <div className="workspace-switch" role="group" aria-label="Choose workspace">
-            <button type="button" aria-pressed={workspaceMode === "shared"} onClick={() => setWorkspaceMode("shared")}>
-              Main shared
-            </button>
-            <button type="button" aria-pressed={workspaceMode === "personal"} onClick={() => setWorkspaceMode("personal")}>
-              My workspace
-            </button>
+            <strong>Team workspace</strong>
           </div>
           <div className="secure-badge">
             <LockIcon />
