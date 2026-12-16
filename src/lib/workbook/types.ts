@@ -210,6 +210,7 @@ export type WorkbookFileRecord = {
   uploadedAt: string;
   contentHash?: string;
   contentStored?: boolean;
+  workspaceScope?: "personal" | "shared";
 };
 
 export const DEFAULT_COL_WIDTH = 110;

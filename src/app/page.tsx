@@ -170,7 +170,7 @@ export default function Home() {
           </form>
 
           <p className="terms">
-            Your account data is stored in CampnAi. The Main shared workspace is visible to every verified @campnai.com user; My workspace is private.
+            Your personal uploads and AI chat are private. Main shared files are available in My workspace; edits to those files update Main for everyone.
           </p>
         </section>
       </main>

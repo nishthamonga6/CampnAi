@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { Binary } from "mongodb";
+import { Binary, type Db } from "mongodb";
 import { NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
 import {
@@ -25,15 +25,26 @@ const WORKSPACE_COLLECTION = "workspaces";
  * Content-Encoding header is not used because Next.js and hosting proxies
  * compress or rewrite such responses again, which left them unreadable.
  */
-function compressedJsonResponse(value: unknown) {
+function compressedJsonResponse(value: unknown, status = 200) {
   const body = gzipSync(Buffer.from(JSON.stringify(value)));
   return new NextResponse(body, {
+    status,
     headers: {
       "Cache-Control": "no-store, no-transform",
       "Content-Type": "application/octet-stream",
       "X-Body-Encoding": "gzip",
     },
   });
+}
+
+async function workbookConflictResponse(db: Db, workspaceId: string) {
+  const document = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId });
+  const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
+  return compressedJsonResponse({
+    error: "Another user saved this workbook first.",
+    workbook,
+    revision: document?.revision ?? 0,
+  }, 409);
 }
 
 async function readRequestBody(request: Request): Promise<unknown> {
@@ -103,7 +114,7 @@ export async function GET(request: Request) {
     const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
     const document = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId });
     const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
-    return compressedJsonResponse({ workbook });
+    return compressedJsonResponse({ workbook, revision: document?.revision ?? 0 });
   } catch (error) {
     return databaseErrorResponse(error, "load");
   }
@@ -142,6 +153,15 @@ export async function PUT(request: Request) {
   }
 
   const cellCount = countCells(workbook);
+  const revisionValue = request.headers.get("x-workbook-revision") ?? "";
+  if (!/^\d+$/.test(revisionValue) || !Number.isSafeInteger(Number(revisionValue))) {
+    return NextResponse.json({ error: "A valid workbook revision is required to save." }, { status: 400 });
+  }
+  const expectedRevision = Number(revisionValue);
+  const allowEmptyReplacement = request.headers.get("x-overwrite-workbook") === "true";
+  if (expectedRevision >= Number.MAX_SAFE_INTEGER) {
+    return NextResponse.json({ error: "The workbook revision is exhausted. Contact the administrator." }, { status: 409 });
+  }
   try {
     const db = await getMongoDb();
     const workspaceId = await workspaceIdForRequest(db, session.email, request.url);
@@ -163,21 +183,50 @@ export async function PUT(request: Request) {
           storedId = stored?.id;
           storedCells = stored ? countCells(stored) : 0;
         }
-        if (storedId && storedId !== workbook.id && (storedCells ?? 0) > 0) {
-          return NextResponse.json(
-            { error: "The saved team workbook was not replaced with an empty one. Reload the page to load the saved data." },
-            { status: 409 },
-          );
+        if (!allowEmptyReplacement && storedId && storedId !== workbook.id && (storedCells ?? 0) > 0) {
+          return workbookConflictResponse(db, workspaceId);
         }
       }
     }
 
-    await collection.updateOne(
-      { _id: workspaceId },
-      { $set: { workbookGzip: new Binary(compressed), workbookId: workbook.id, cellCount, updatedAt: new Date() } },
-      { upsert: true },
-    );
-    return new NextResponse(null, { status: 204 });
+    try {
+      const saved = await collection.updateOne(
+        expectedRevision === 0
+          ? { _id: workspaceId, $or: [{ revision: 0 }, { revision: { $exists: false } }] }
+          : { _id: workspaceId, revision: expectedRevision },
+        {
+          $set: {
+            workbookGzip: new Binary(compressed),
+            workbookId: workbook.id,
+            cellCount,
+            revision: expectedRevision + 1,
+            updatedAt: new Date(),
+          },
+        },
+        { upsert: expectedRevision === 0 },
+      );
+      if (saved.matchedCount === 0 && saved.upsertedCount === 0) {
+        const current = await collection.findOne({ _id: workspaceId });
+        if (current?.workbookGzip) {
+          const currentWorkbook = await readStoredWorkbook(current);
+          if (JSON.stringify(currentWorkbook) === JSON.stringify(workbook)) {
+            return NextResponse.json({ revision: current.revision ?? 0 });
+          }
+        }
+        return workbookConflictResponse(db, workspaceId);
+      }
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== 11000) throw error;
+      const current = await collection.findOne({ _id: workspaceId });
+      if (current?.workbookGzip) {
+        const currentWorkbook = await readStoredWorkbook(current);
+        if (JSON.stringify(currentWorkbook) === JSON.stringify(workbook)) {
+          return NextResponse.json({ revision: current.revision ?? 0 });
+        }
+      }
+      return workbookConflictResponse(db, workspaceId);
+    }
+    return NextResponse.json({ revision: expectedRevision + 1 });
   } catch (error) {
     return databaseErrorResponse(error, "save");
   }

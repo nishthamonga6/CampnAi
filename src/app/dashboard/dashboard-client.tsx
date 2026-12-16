@@ -181,7 +181,9 @@ function DashboardWorkspace({
     try {
       await uploadOriginalFile(file, record.id, workspaceMode);
       setFiles((current) => current.map((item) => item.id === record.id ? { ...item, contentStored: true } : item));
-      setNotice(`Saved ${file.name}, its original file contents, and its sheet data to the shared workspace.${notes.length ? ` ${notes.join(" ")}` : ""}`);
+      setNotice(
+        `Saved ${file.name}, its original file contents, and its sheet data to the ${workspaceMode === "shared" ? "shared" : "personal"} workspace.${notes.length ? ` ${notes.join(" ")}` : ""}`,
+      );
     } catch (error) {
       setNotice(
         `The sheet data and file listing were saved, but the original contents of ${file.name} could not be fully saved: ${
@@ -297,17 +299,22 @@ function DashboardWorkspace({
     }
     const sheetIds = file.sheetIds.filter((id) => workbook?.sheets.some((item) => item.id === id));
     const sheetNote = sheetIds.length ? ` Its ${sheetIds.length === 1 ? "sheet" : `${sheetIds.length} sheets`} will be removed from the workbook too.` : "";
-    if (!window.confirm(`Delete ${file.name}?${sheetNote} This cannot be undone for teammates.`)) return;
+    const impact = file.workspaceScope === "shared" || workspaceMode === "shared"
+      ? " This cannot be undone for teammates."
+      : " This only affects your personal workspace.";
+    if (!window.confirm(`Delete ${file.name}?${sheetNote}${impact}`)) return;
     setDeletingFileId(file.id);
     try {
       // Remove the shared record first; the sheets go only if that worked.
-      await book.store.removeFile(file.id);
+      await book.store.removeFile(file.id, file.workspaceScope ?? workspaceMode);
       setFiles((current) => current.filter((item) => item.id !== file.id));
       if (sheetIds.length) book.removeSheets(sheetIds);
       setFileError("");
       setNotice(`Deleted ${file.name}.`);
     } catch (error) {
-      setNotice(`Could not delete ${file.name}: ${error instanceof Error ? error.message : "the shared workspace did not respond."}`);
+      setNotice(
+        `Could not delete ${file.name}: ${error instanceof Error ? error.message : "the workspace did not respond."}`,
+      );
     } finally {
       setDeletingFileId(null);
     }
@@ -336,7 +343,8 @@ function DashboardWorkspace({
     setIsLoading(true);
     setNotice(`Restoring ${file.name} from the shared workspace…`);
     try {
-      const blob = await downloadOriginalFile(file.id, workspaceMode);
+      const fileScope = file.workspaceScope ?? workspaceMode;
+      const blob = await downloadOriginalFile(file.id, fileScope);
       const sheets = await readSpreadsheetFile(new File([blob], file.name, { type: blob.type }));
       // Reuse the ids in the file record so the listing points at the restored sheets.
       const restored = sheets.map((sheet, index) => ({ ...sheet, id: file.sheetIds[index] ?? sheet.id }));
@@ -634,12 +642,12 @@ function DashboardWorkspace({
         <section className="dashboard-content">
           <div className="dashboard-heading">
             <div>
-              <p className="dashboard-eyebrow">{workspaceMode === "shared" ? "SHARED TEAM WORKSPACE" : "PRIVATE WORKSPACE"}</p>
+              <p className="dashboard-eyebrow">{workspaceMode === "shared" ? "SHARED TEAM WORKSPACE" : "PERSONAL WORKSPACE"}</p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
                 {workspaceMode === "shared"
                   ? "Changes here are visible to everyone in the @campnai.com workspace."
-                  : "Your uploads and edits here are private to your account."}
+                  : "Your uploads stay private. Main shared files are available here, and edits sync back to Main shared."}
               </p>
             </div>
             <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>

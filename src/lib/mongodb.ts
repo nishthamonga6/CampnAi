@@ -9,6 +9,7 @@ export type TeamWorkspaceDocument = {
   /** Id and cell count of the stored workbook, used to refuse accidental empty overwrites. */
   workbookId?: string;
   cellCount?: number;
+  revision?: number;
   chatGzip?: Binary;
   files?: WorkbookFileRecord[];
   updatedAt: Date;

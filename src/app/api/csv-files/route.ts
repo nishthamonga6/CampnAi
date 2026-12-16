@@ -34,7 +34,8 @@ function isFileRecord(value: unknown): value is WorkbookFileRecord {
     file.sheetIds.length > 0 &&
     file.sheetIds.length <= 50 &&
     file.sheetIds.every((id) => typeof id === "string" && id.length <= 80) &&
-    (file.contentHash === undefined || typeof file.contentHash === "string" && /^[a-f0-9]{64}$/.test(file.contentHash))
+    (file.contentHash === undefined || typeof file.contentHash === "string" && /^[a-f0-9]{64}$/.test(file.contentHash)) &&
+    file.workspaceScope === undefined
   );
 }
 

@@ -9,7 +9,7 @@ import {
   type OperationOutcome,
   type RecordedOperation,
 } from "@/lib/workbook/operations";
-import { createTeamStore, RemoteUnavailableError, type WorkbookStore } from "@/lib/workbook/store";
+import { createTeamStore, RemoteUnavailableError, WorkbookConflictError, type WorkbookStore } from "@/lib/workbook/store";
 import type { Sheet, Workbook } from "@/lib/workbook/types";
 import { parseWorkbook } from "@/lib/workbook/validate";
 
@@ -90,7 +90,7 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
         }
         // Only edits made from here on are saved; the copy just read is not written back.
         const fallback = local ?? blank();
-        lastSynced.current = fallback;
+        lastSynced.current = error instanceof WorkbookConflictError ? null : fallback;
         setHistory((h) => (h.present ? h : { past: [], present: fallback, future: [] }));
         offlineNoticeShown.current = true;
         setSaveState("local");
@@ -117,7 +117,50 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
           setSaveState("saved");
           setSaveError("");
         })
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
+          if (error instanceof WorkbookConflictError) {
+            const conflictingSheets = error.conflictingSheetIds
+              .map((id) => present.sheets.find((sheet) => sheet.id === id)?.name)
+              .filter((name): name is string => !!name);
+            const target = error.scope === "shared" ? "Main shared" : "your personal workspace";
+            const detail = conflictingSheets.length ? ` (${conflictingSheets.join(", ")})` : "";
+            const overwrite = window.confirm(
+              `${target} changed while you were editing${detail}. Replace the newer version with your changes? Choose Cancel to reload the latest version without applying the conflicting edits.`,
+            );
+            if (overwrite) {
+              try {
+                await store.save(present, true);
+                lastSynced.current = present;
+                offlineNoticeShown.current = false;
+                setSaveState("saved");
+                setSaveError("");
+              } catch (retryError) {
+                setSaveState("error");
+                setSaveError(
+                  retryError instanceof WorkbookConflictError
+                    ? "Another update arrived during the overwrite. Your changes were not applied; make another edit to review the conflict again."
+                    : retryError instanceof Error
+                      ? retryError.message
+                      : "The workbook could not be saved.",
+                );
+              }
+            } else {
+              try {
+                const latest = await store.loadLatest();
+                if (latest) {
+                  lastSynced.current = latest;
+                  historyRef.current = { past: [], present: latest, future: [] };
+                  setHistory(historyRef.current);
+                  setSaveState("saved");
+                  setSaveError("Loaded the latest version. Conflicting edits were not applied.");
+                }
+              } catch (reloadError) {
+                setSaveState("error");
+                setSaveError(reloadError instanceof Error ? reloadError.message : "The latest workbook could not be loaded.");
+              }
+            }
+            return;
+          }
           if (error instanceof RemoteUnavailableError) {
             // Saved in this browser; the shared database is unreachable for now.
             setSaveState("local");
