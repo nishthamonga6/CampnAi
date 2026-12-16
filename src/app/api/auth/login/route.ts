@@ -1,9 +1,5 @@
 import { NextResponse } from "next/server";
-import { isCampnaiEmail, normalizeAccountEmail, verifyAccountPassword, type AccountDocument } from "@/lib/account-auth";
 import { createTeamSession, safeCredentialMatch } from "@/lib/auth";
-import { describeMongoError, getMongoDb, logMongoError, MongoConfigurationError } from "@/lib/mongodb";
-
-export const runtime = "nodejs";
 
 type LoginBody = {
   email?: unknown;
@@ -46,53 +42,36 @@ export async function POST(request: Request) {
     );
   }
 
+  const configuredEmailValue = process.env.CAMPNAI_TEAM_EMAIL?.trim();
+  const configuredEmail = configuredEmailValue?.toLowerCase();
+  const configuredPassword = process.env.CAMPNAI_TEAM_PASSWORD;
   const sessionSecret = process.env.CAMPNAI_SESSION_SECRET;
-  if (!sessionSecret) {
+  if (!configuredEmail || !configuredPassword || !sessionSecret) {
+    const missingVariables = [];
+    if (!configuredEmail) missingVariables.push("CAMPNAI_TEAM_EMAIL");
+    if (!configuredPassword) missingVariables.push("CAMPNAI_TEAM_PASSWORD");
+    if (!sessionSecret) missingVariables.push("CAMPNAI_SESSION_SECRET");
+
     return NextResponse.json(
-      { error: "Sign-in is not configured on this server. Missing environment variable: CAMPNAI_SESSION_SECRET." },
+      {
+        error: `Team sign-in is not configured on this server. Missing environment variable(s): ${missingVariables.join(", ")}.`,
+      },
       { status: 500 },
     );
   }
 
-  const normalizedEmail = normalizeAccountEmail(email);
-  if (!isCampnaiEmail(normalizedEmail)) {
+  const emailMatches = safeCredentialMatch(
+    email.trim().toLowerCase(),
+    configuredEmail,
+  );
+  const passwordMatches = safeCredentialMatch(password, configuredPassword);
+  if (!emailMatches || !passwordMatches) {
     return NextResponse.json(
-      { error: "Use your verified @campnai.com account." },
-      { status: 400 },
+      { error: "That team email or password is not correct." },
+      { status: 401 },
     );
   }
 
-  const teamEmail = process.env.CAMPNAI_TEAM_EMAIL ? normalizeAccountEmail(process.env.CAMPNAI_TEAM_EMAIL) : "";
-  const teamPassword = process.env.CAMPNAI_TEAM_PASSWORD ?? "";
-  if (
-    teamEmail &&
-    teamPassword &&
-    isCampnaiEmail(teamEmail) &&
-    safeCredentialMatch(normalizedEmail, teamEmail) &&
-    safeCredentialMatch(password, teamPassword)
-  ) {
-    await createTeamSession(normalizedEmail);
-    return NextResponse.json({ ok: true });
-  }
-
-  try {
-    const account = await (await getMongoDb()).collection<AccountDocument>("accounts").findOne({ _id: normalizedEmail });
-    if (!account) {
-      return NextResponse.json({ error: "That email or password is not correct." }, { status: 401 });
-    }
-    if (!account.verifiedAt) {
-      return NextResponse.json({ error: "Verify your email address before signing in." }, { status: 403 });
-    }
-    if (!await verifyAccountPassword(password, account.passwordSalt, account.passwordHash)) {
-      return NextResponse.json({ error: "That email or password is not correct." }, { status: 401 });
-    }
-    await createTeamSession(normalizedEmail);
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    if (!(error instanceof MongoConfigurationError)) logMongoError("api/auth/login", error);
-    return NextResponse.json(
-      { error: describeMongoError(error) ?? "Could not reach the account database. Try again shortly." },
-      { status: 503 },
-    );
-  }
+  await createTeamSession(configuredEmail);
+  return NextResponse.json({ ok: true });
 }
