@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isCampnaiEmail, normalizeAccountEmail, verifyAccountPassword, type AccountDocument } from "@/lib/account-auth";
-import { createTeamSession } from "@/lib/auth";
+import { createTeamSession, safeCredentialMatch } from "@/lib/auth";
 import { describeMongoError, getMongoDb, logMongoError, MongoConfigurationError } from "@/lib/mongodb";
 
 export const runtime = "nodejs";
@@ -60,6 +60,19 @@ export async function POST(request: Request) {
       { error: "Use your verified @campnai.com account." },
       { status: 400 },
     );
+  }
+
+  const teamEmail = process.env.CAMPNAI_TEAM_EMAIL ? normalizeAccountEmail(process.env.CAMPNAI_TEAM_EMAIL) : "";
+  const teamPassword = process.env.CAMPNAI_TEAM_PASSWORD ?? "";
+  if (
+    teamEmail &&
+    teamPassword &&
+    isCampnaiEmail(teamEmail) &&
+    safeCredentialMatch(normalizedEmail, teamEmail) &&
+    safeCredentialMatch(password, teamPassword)
+  ) {
+    await createTeamSession(normalizedEmail);
+    return NextResponse.json({ ok: true });
   }
 
   try {
