@@ -185,3 +185,59 @@ test("summary table without a value column sums the column named in the label, n
   assert.equal(view.display(1, 1).text, "50");
   assert.equal(view.display(2, 1).text, "125");
 });
+
+function influencerWorkbook() {
+  const wb = createWorkbook("wb", "s0", "2026-12-15T00:00:00.000Z");
+  const a = csvToSheet("Perfume Reviewers", [
+    ["Name", "Followers", "Tier", "Deliverable"],
+    ["Asha", "12.5K", "Micro", "1 Reel"],
+    ["Bina", "1.2M", "Macro", "1 Reel"],
+    ["Chirag", "950", "Nano", "1 Non-Collab Reel"],
+    ["", "", "", "1 Story"],
+    ["Dev", "2 Lakh", "Macro", "1 Reel"],
+    ["Esha", "", "Micro", "1 Reel"],
+  ]);
+  a.id = "perfume";
+  a.merges = ["A4:A5", "B4:B5", "C4:C5"];
+  const b = csvToSheet("Mom profiles", [["Name", "Followers"], ["Z", "5K"], ["Y", "50K"]]);
+  b.id = "mom";
+  return { ...wb, sheets: [a, b], activeSheetId: "perfume" };
+}
+
+test("sort_range reads K/M/Lakh amounts, keeps merged rows together and puts blanks last", () => {
+  const { workbook } = run(influencerWorkbook(), "sort_range", { keys: [{ column: "Followers", order: "desc" }] });
+  const sheet = findSheet(workbook, "Perfume Reviewers");
+  const names = [1, 2, 3, 4, 5, 6].map((r) => getCell(sheet, r, 0)?.v ?? "");
+  assert.deepEqual(names, ["Bina", "Dev", "Asha", "Chirag", "", "Esha"]);
+  assert.equal(getCell(sheet, 5, 3).v, "1 Story");
+  assert.deepEqual([...sheet.merges].sort(), ["A5:A6", "B5:B6", "C5:C6"]);
+});
+
+test("sort_range ascending moves merges with their block", () => {
+  const { workbook } = run(influencerWorkbook(), "sort_range", { keys: [{ column: "Followers", order: "asc" }] });
+  const sheet = findSheet(workbook, "Perfume Reviewers");
+  assert.equal(getCell(sheet, 1, 0).v, "Chirag");
+  assert.equal(getCell(sheet, 2, 3).v, "1 Story");
+  assert.deepEqual([...sheet.merges].sort(), ["A2:A3", "B2:B3", "C2:C3"]);
+});
+
+test("sort_range supports a custom order and loose sheet names", () => {
+  const { workbook } = run(influencerWorkbook(), "sort_range", {
+    sheet: "perfume reviewers sheet",
+    keys: [{ column: "Tier", custom_order: ["Nano", "Micro", "Macro"] }, { column: "Followers", order: "desc" }],
+  });
+  const sheet = findSheet(workbook, "Perfume Reviewers");
+  assert.deepEqual([1, 3, 4, 5, 6].map((r) => getCell(sheet, r, 0).v), ["Chirag", "Asha", "Esha", "Bina", "Dev"]);
+});
+
+test("sort_range works on a non-active sheet", () => {
+  const { workbook } = run(influencerWorkbook(), "sort_range", { sheet: "Mom profiles", keys: [{ column: "Followers", order: "desc" }] });
+  const sheet = findSheet(workbook, "Mom profiles");
+  assert.deepEqual([1, 2].map((r) => getCell(sheet, r, 0).v), ["Y", "Z"]);
+});
+
+test("sort_range refuses merges that cross the sorted area", () => {
+  const wb = influencerWorkbook();
+  wb.sheets[0].merges = ["A1:A2"];
+  assert.throws(() => run(wb, "sort_range", { keys: [{ column: "Name" }] }), OperationError);
+});

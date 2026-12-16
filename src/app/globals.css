@@ -894,6 +894,48 @@ h1 {
   background: #f5f9ff;
 }
 
+.google-import {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.google-import label {
+  color: #4a5568;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.google-import-row {
+  display: flex;
+  gap: 8px;
+}
+
+.google-import-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #d5dce6;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.google-import-row input:focus {
+  border-color: #0868dc;
+  outline: 2px solid #d5e5fb;
+}
+
+.google-import .browse-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.google-import .drop-hint {
+  margin: 0;
+}
+
 .privacy-note {
   display: flex;
   align-items: center;

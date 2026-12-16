@@ -289,7 +289,8 @@ export const SHEET_TOOLS: Tool[] = [
   },
   {
     name: "sort_range",
-    description: "Sort data rows (below the header by default) by one or more columns. Rows move with their formatting.",
+    description:
+      'Sort data rows (below the header by default) by one or more columns: ascending (A→Z, smallest first, oldest first) or descending. Rows move with their formatting, links and merged cells. Text amounts like "12.5K", "1.2M", "2 Lakh", "₹5,000", "4.5%" and text dates are compared by value; blanks go last. Use custom_order for a non-alphabetical order (e.g. tiers or statuses). Sorts one sheet per call: to sort several or all sheets, call it once per sheet name.',
     input_schema: {
       type: "object",
       properties: {
@@ -300,7 +301,15 @@ export const SHEET_TOOLS: Tool[] = [
           type: "array",
           items: {
             type: "object",
-            properties: { column: { type: "string", description: "Letter or header name." }, order: { type: "string", enum: ["asc", "desc"] } },
+            properties: {
+              column: { type: "string", description: "Letter or header name." },
+              order: { type: "string", enum: ["asc", "desc"] },
+              custom_order: {
+                type: "array",
+                items: { type: "string" },
+                description: 'Values in the wanted order, e.g. ["Nano", "Micro", "Macro"] (case-insensitive). Unlisted values follow, sorted normally.',
+              },
+            },
             required: ["column"],
             additionalProperties: false,
           },

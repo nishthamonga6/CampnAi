@@ -192,7 +192,17 @@ function arr(input: Input, key: string): unknown[] {
 }
 
 function requireSheet(workbook: Workbook, name: string | undefined): Sheet {
-  const sheet = findSheet(workbook, name);
+  let sheet = findSheet(workbook, name);
+  if (!sheet && name) {
+    // Accept a loose name ("mom profiles sheet", "uae") when it points at exactly one sheet.
+    const squash = (text: string) => text.toLowerCase().replace(/\b(sheet|tab)\b/g, "").replace(/[^a-z0-9]+/g, "");
+    const wanted = squash(name);
+    const matches = wanted
+      ? workbook.sheets.filter((s) => squash(s.name) === wanted || squash(s.name).includes(wanted) || wanted.includes(squash(s.name)))
+      : [];
+    const exact = matches.filter((s) => squash(s.name) === wanted);
+    sheet = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : null;
+  }
   if (!sheet) {
     const names = workbook.sheets.map((s) => `"${s.name}"`).join(", ");
     throw new OperationError(`Sheet "${name}" was not found. Available sheets: ${names}.`);
@@ -1075,6 +1085,37 @@ function compareValues(a: FormulaValue, b: FormulaValue): number {
   return formatFormulaValue(a).localeCompare(formatFormulaValue(b), undefined, { numeric: true, sensitivity: "base" });
 }
 
+const COMPACT_SUFFIX: Record<string, number> = {
+  k: 1e3, thousand: 1e3,
+  m: 1e6, mn: 1e6, mil: 1e6, million: 1e6,
+  b: 1e9, bn: 1e9, billion: 1e9,
+  l: 1e5, lac: 1e5, lacs: 1e5, lakh: 1e5, lakhs: 1e5,
+  cr: 1e7, crore: 1e7, crores: 1e7,
+};
+
+/**
+ * Reads text that people use for numbers in sheets ("12.5K", "1.2M", "₹2 Lakh",
+ * "10K+", "4.5%", "1,20,000", "15-01-2026") so sorting compares the amounts,
+ * not the characters. Returns the original value when it is plain text.
+ */
+export function sortableValue(value: FormulaValue): FormulaValue {
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value !== "string") return value;
+  const text = value.trim().replace(/\+$/, "").trim();
+  if (!text) return value;
+  const plain = parseNumberString(text);
+  if (plain !== null) return plain;
+  const compact = /^([-+]?)\s*(?:[$€£¥₹]|rs\.?|inr|usd)?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*([a-z]+)\.?$/i.exec(text);
+  if (compact) {
+    const factor = COMPACT_SUFFIX[compact[3].toLowerCase()];
+    const amount = Number(compact[2].replace(/,/g, ""));
+    if (factor && Number.isFinite(amount)) return (compact[1] === "-" ? -1 : 1) * amount * factor;
+  }
+  const date = parseDateString(text);
+  if (date !== null) return date;
+  return value;
+}
+
 function measureWidth(text: string, style: CellStyle | undefined) {
   const size = style?.fontSize ?? 11;
   const longestLine = text.split("\n").reduce((m, line) => Math.max(m, line.length), 0);
@@ -1575,44 +1616,118 @@ const HANDLERS: Record<string, Handler> = {
     const range = str(input, "range")
       ? requireRange(sheet, str(input, "range"))
       : { r1: headerRow, c1: used.c1, r2: used.r2, c2: used.c2 };
+    if (range.r1 > range.r2) throw new OperationError(`Sheet "${sheet.name}" has no data rows below the header to sort.`);
     const keys = arr(input, "keys")
       .filter((k): k is Input => !!k && typeof k === "object")
       .map((k) => {
         const column = String(k.column ?? "");
         const col = resolveColumn(sheet, column, headerRow);
-        if (col < 0) throw new OperationError(`Sort column "${column}" was not found.`);
-        return { col, desc: String(k.order ?? "asc").toLowerCase().startsWith("desc") };
+        if (col < 0) throw new OperationError(`Sort column "${column}" was not found on "${sheet.name}".`);
+        const customOrder = Array.isArray(k.custom_order)
+          ? k.custom_order.map((v) => String(v).trim().toLowerCase()).filter(Boolean)
+          : [];
+        return { col, desc: String(k.order ?? "asc").toLowerCase().startsWith("desc"), customOrder };
       });
     if (!keys.length) throw new OperationError('Provide "keys", e.g. [{"column": "Revenue", "order": "desc"}].');
-    if (sheet.merges.some((m) => {
-      const r = parseSheetRange(sheet, m);
-      return r && rangesOverlap(r, range);
-    })) throw new OperationError("The range contains merged cells; unmerge them before sorting.");
-    const calc = createCalculator(workbook);
-    const rows = [];
-    for (let row = range.r1; row <= range.r2; row++) {
-      rows.push({ row, keys: keys.map((k) => computedValue(sheet, row, k.col, calc)) });
-    }
-    rows.sort((a, b) => {
-      for (let i = 0; i < keys.length; i++) {
-        const cmp = compareValues(a.keys[i], b.keys[i]);
-        if (cmp !== 0) return keys[i].desc && !(a.keys[i] === null || b.keys[i] === null) ? -cmp : cmp;
+
+    // Merged cells inside the sorted rows move with their rows: rows joined by a
+    // vertical merge are sorted as one block. Only merges that cross the edge of
+    // the sorted area block the sort, because moving them would split the merge.
+    const merges = sheet.merges
+      .map((a1) => ({ a1, r: parseSheetRange(sheet, a1) }))
+      .filter((m): m is { a1: string; r: RangeRef } => !!m.r && rangesOverlap(m.r, range));
+    for (const m of merges) {
+      if (m.r.r1 < range.r1 || m.r.r2 > range.r2 || m.r.c1 < range.c1 || m.r.c2 > range.c2) {
+        throw new OperationError(`Merged cells ${m.a1} cross the edge of the rows being sorted on "${sheet.name}"; unmerge them or sort a range that contains the whole merge.`);
       }
-      return a.row - b.row;
+    }
+    const spans = merges.filter((m) => m.r.r2 > m.r.r1).map((m) => m.r).sort((a, b) => a.r1 - b.r1);
+    const blocks: Array<{ start: number; end: number }> = [];
+    let cursor = range.r1;
+    while (cursor <= range.r2) {
+      let end = cursor;
+      for (const span of spans) if (span.r1 <= end && span.r2 > end && span.r1 >= cursor) end = span.r2;
+      blocks.push({ start: cursor, end });
+      cursor = end + 1;
+    }
+
+    const calc = createCalculator(workbook);
+    const keyed = blocks.map((block) => ({
+      block,
+      keys: keys.map((k) => {
+        for (let row = block.start; row <= block.end; row++) {
+          const value = computedValue(sheet, row, k.col, calc);
+          if (value !== null && value !== "") return value;
+        }
+        return null;
+      }),
+    }));
+    keyed.sort((a, b) => {
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const av = a.keys[i];
+        const bv = b.keys[i];
+        const blankA = av === null || av === "";
+        const blankB = bv === null || bv === "";
+        // Blanks always go last, whichever direction.
+        if (blankA || blankB) {
+          if (blankA !== blankB) return blankA ? 1 : -1;
+          continue;
+        }
+        let cmp = 0;
+        if (key.customOrder.length) {
+          const rank = (v: FormulaValue) => {
+            const index = key.customOrder.indexOf(formatFormulaValue(v).trim().toLowerCase());
+            return index < 0 ? key.customOrder.length : index;
+          };
+          cmp = rank(av) - rank(bv);
+        }
+        if (cmp === 0) cmp = compareValues(sortableValue(av), sortableValue(bv));
+        if (cmp !== 0) return key.desc ? -cmp : cmp;
+      }
+      return a.block.start - b.block.start;
     });
+
+    // Old row -> new row for every row in the sorted area.
+    const newRowOf = new Map<number, number>();
+    let target = range.r1;
+    for (const { block } of keyed) {
+      for (let row = block.start; row <= block.end; row++) newRowOf.set(row, target++);
+    }
     const snapshot: Record<string, Cell | undefined> = {};
     for (let row = range.r1; row <= range.r2; row++) {
       for (let col = range.c1; col <= range.c2; col++) snapshot[toA1(row, col)] = getCell(sheet, row, col);
     }
-    rows.forEach((entry, i) => {
-      const targetRow = range.r1 + i;
+    for (const [oldRow, newRow] of newRowOf) {
       for (let col = range.c1; col <= range.c2; col++) {
-        const cell = snapshot[toA1(entry.row, col)];
-        const moved = cell?.f ? { ...cell, f: translateFormula(cell.f, targetRow - entry.row, 0) } : cell;
-        putCell(sheet, targetRow, col, moved);
+        const cell = snapshot[toA1(oldRow, col)];
+        const moved = cell?.f ? { ...cell, f: translateFormula(cell.f, newRow - oldRow, 0) } : cell;
+        putCell(sheet, newRow, col, moved);
       }
-    });
-    const desc = keys.map((k) => `${colToLetters(k.col)} ${k.desc ? "descending" : "ascending"}`).join(", then ");
+    }
+    if (merges.length) {
+      const moved = new Set(merges.map((m) => m.a1));
+      sheet.merges = [
+        ...sheet.merges.filter((a1) => !moved.has(a1)),
+        ...merges.map((m) => {
+          const shift = newRowOf.get(m.r.r1)! - m.r.r1;
+          return rangeToA1({ ...m.r, r1: m.r.r1 + shift, r2: m.r.r2 + shift });
+        }),
+      ];
+    }
+    // Row heights follow their rows when the whole width of the data is sorted.
+    if (range.c1 <= used.c1 && range.c2 >= used.c2) {
+      const heights = { ...sheet.rowHeights };
+      for (const [oldRow] of newRowOf) delete heights[String(oldRow)];
+      for (const [oldRow, newRow] of newRowOf) {
+        const height = sheet.rowHeights[String(oldRow)];
+        if (height !== undefined) heights[String(newRow)] = height;
+      }
+      sheet.rowHeights = heights;
+    }
+    const desc = keys
+      .map((k) => `${colToLetters(k.col)} ${k.customOrder.length ? "in the requested order" : k.desc ? "descending" : "ascending"}`)
+      .join(", then ");
     return done(replaceSheet(workbook, sheet), `Sorted ${rangeToA1(range)} on "${sheet.name}" by ${desc}.`, { structural: true, focusSheetId: sheet.id });
   },
 

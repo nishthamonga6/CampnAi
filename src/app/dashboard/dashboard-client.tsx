@@ -41,6 +41,8 @@ export default function DashboardClient({
   const [fileError, setFileError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [googleLink, setGoogleLink] = useState("");
+  const [isFetchingLink, setIsFetchingLink] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -162,8 +164,8 @@ export default function DashboardClient({
     }
   }
 
-  async function importFile(file: File | undefined) {
-    if (!file) return;
+  async function importFiles(list: File[]) {
+    if (!list.length) return;
     if (book.preview || aiBusy) {
       setNotice("Finish the current AI change first.");
       return;
@@ -171,10 +173,29 @@ export default function DashboardClient({
     setNotice("");
     setIsLoading(true);
     try {
-      const sheets = await readSpreadsheetFile(file);
-      const result = book.addSheets(sheets);
+      // Read every file first, then add all of their sheets in one step so no tab is lost.
+      const read: Array<{ file: File; sheets: Awaited<ReturnType<typeof readSpreadsheetFile>> }> = [];
+      const failed: string[] = [];
+      for (const file of list.slice(0, 20)) {
+        try {
+          read.push({ file, sheets: await readSpreadsheetFile(file) });
+        } catch (error) {
+          failed.push(`${file.name}: ${error instanceof Error ? error.message : "could not be read."}`);
+        }
+      }
+      if (!read.length) throw new Error(failed.join(" "));
+      const result = book.addSheets(read.flatMap((entry) => entry.sheets));
       if (!result.workbook) throw new Error("The workbook is still loading.");
-      await registerImportedFile(file, sheets, result.workbook, result.notes);
+      for (const entry of read) await registerImportedFile(entry.file, entry.sheets, result.workbook, result.notes);
+      const tabCount = read.reduce((total, entry) => total + entry.sheets.length, 0);
+      if (read.length > 1 || tabCount > 1 || failed.length) {
+        setNotice(
+          `Imported ${tabCount} sheet${tabCount === 1 ? "" : "s"} from ${read.length} file${read.length === 1 ? "" : "s"}: ${read
+            .flatMap((entry) => entry.sheets.map((s) => s.name))
+            .slice(0, 12)
+            .join(", ")}${tabCount > 12 ? "…" : ""}. Pick a tab below the grid; the AI can work on any of them.${failed.length ? ` Not imported: ${failed.join(" ")}` : ""}`,
+        );
+      }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not read or save this file.");
     } finally {
@@ -182,8 +203,40 @@ export default function DashboardClient({
     }
   }
 
+  async function importGoogleSheet() {
+    const url = googleLink.trim();
+    if (!url) return;
+    if (book.preview || aiBusy) {
+      setNotice("Finish the current AI change first.");
+      return;
+    }
+    setNotice("");
+    setIsFetchingLink(true);
+    try {
+      const response = await fetch("/api/import/google-sheet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `Could not import this Google Sheet (HTTP ${response.status}).`);
+      }
+      const name = decodeURIComponent(response.headers.get("x-file-name") ?? "Google%20Sheet.xlsx");
+      const file = new File([await response.blob()], name, {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      setGoogleLink("");
+      await importFiles([file]);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not import this Google Sheet.");
+    } finally {
+      setIsFetchingLink(false);
+    }
+  }
+
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    void importFile(event.currentTarget.files?.[0]);
+    void importFiles(Array.from(event.currentTarget.files ?? []));
     event.currentTarget.value = "";
   }
 
@@ -194,7 +247,7 @@ export default function DashboardClient({
       setNotice("Finish the current AI change first.");
       return;
     }
-    void importFile(event.dataTransfer.files[0]);
+    void importFiles(Array.from(event.dataTransfer.files));
   }
 
   async function deleteFile(file: WorkbookFileRecord) {
@@ -525,7 +578,7 @@ export default function DashboardClient({
             <div className="section-heading">
               <div>
                 <h2 id="upload-title">Your CampnAi data here</h2>
-                <p>Upload a CSV file to make its rows searchable.</p>
+                <p>Upload CSV or Excel files, or import a Google Sheet with all of its tabs.</p>
               </div>
             </div>
             <div
@@ -546,17 +599,45 @@ export default function DashboardClient({
                 id="csv-file"
                 type="file"
                 accept=".csv,.xlsx,.xlsm,text/csv"
+                multiple
                 onChange={handleFileChange}
               />
               <span className="upload-icon"><UploadIcon /></span>
               <p className="drop-title">
-                {isLoading ? "Reading your file…" : "Drop your CSV or Excel file here"}
+                {isLoading ? "Reading your file…" : "Drop your CSV or Excel files here"}
               </p>
-              <p className="drop-hint">or choose a file from your computer · Up to 10 MB</p>
+              <p className="drop-hint">
+                or choose files from your computer · Up to 10 MB each · A CSV holds only one tab, so use Excel (.xlsx) or a
+                Google Sheets link to bring in every tab
+              </p>
               <label className="browse-button" htmlFor="csv-file">
-                {activeFile ? "Choose another file" : "Choose CSV file"}
+                {activeFile ? "Choose more files" : "Choose files"}
               </label>
             </div>
+            <form
+              className="google-import"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void importGoogleSheet();
+              }}
+            >
+              <label htmlFor="google-sheet-link">Import all tabs from a Google Sheet</label>
+              <div className="google-import-row">
+                <input
+                  id="google-sheet-link"
+                  type="url"
+                  inputMode="url"
+                  placeholder="https://docs.google.com/spreadsheets/d/…"
+                  value={googleLink}
+                  onChange={(event) => setGoogleLink(event.target.value)}
+                  disabled={isFetchingLink || isLoading}
+                />
+                <button type="submit" className="browse-button" disabled={!googleLink.trim() || isFetchingLink || isLoading}>
+                  {isFetchingLink ? "Importing…" : "Import"}
+                </button>
+              </div>
+              <p className="drop-hint">The sheet must be shared as “Anyone with the link can view”.</p>
+            </form>
             <p className="privacy-note">
               <LockIcon />
               With MongoDB configured, your file and sheet data are shared with the team. The AI assistant receives workbook context only when you ask.
