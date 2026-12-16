@@ -7,10 +7,12 @@ import {
   emptySheet,
   expressionToCondition,
   exportSheetToCsv,
+  exportWorkbookToCsvZip,
   exportWorkbookToXlsx,
   importXlsx,
 } from "./xlsx-io.ts";
 import { parseRange } from "./address.ts";
+import JSZip from "jszip";
 
 function workbookWith(sheets) {
   return {
@@ -118,6 +120,20 @@ test("column styles and banding are materialized on export", async () => {
   assert.equal(imported.cells.A2.s.fill, "#EEEEEE");
   assert.equal(imported.cells.B3.s.fill, "#FF0000", "explicit fill wins over banding");
   assert.equal(imported.cells.B2.s.numFmt, "0.0%");
+});
+
+test("workbook CSV ZIP exports every sheet with distinct safe filenames", async () => {
+  const first = emptySheet("Sales/West", "s1");
+  first.cells = { A1: { v: "Region" }, A2: { v: "West" } };
+  const second = emptySheet("Sales:West", "s2");
+  second.cells = { A1: { v: "Region" }, A2: { v: "East" } };
+
+  const buffer = await exportWorkbookToCsvZip(workbookWith([first, second]));
+  const zip = await JSZip.loadAsync(buffer);
+
+  assert.deepEqual(Object.keys(zip.files).sort(), ["Sales-West (2).csv", "Sales-West.csv"]);
+  assert.equal(await zip.file("Sales-West.csv").async("string"), "\uFEFFRegion\r\nWest");
+  assert.equal(await zip.file("Sales-West (2).csv").async("string"), "\uFEFFRegion\r\nEast");
 });
 
 test("conditional format expressions round trip for every supported kind", () => {

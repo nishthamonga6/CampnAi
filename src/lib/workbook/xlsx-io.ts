@@ -1028,6 +1028,32 @@ export function exportSheetToCsv(sheet: Sheet, getValue?: GetValue): string {
   return Papa.unparse(rows, { newline: "\r\n" });
 }
 
+function safeCsvFileName(name: string): string {
+  return name.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").trim().replace(/[. ]+$/g, "") || "Sheet";
+}
+
+export async function exportWorkbookToCsvZip(
+  workbook: Workbook,
+  getValue?: GetValue,
+): Promise<ArrayBuffer> {
+  if (!workbook.sheets.length) throw new Error("The workbook has no sheets to download.");
+  const { default: JSZip } = await import("jszip");
+  const zip = new JSZip();
+  const usedNames = new Set<string>();
+
+  for (const sheet of workbook.sheets) {
+    const baseName = safeCsvFileName(sheet.name);
+    let fileName = baseName;
+    for (let suffix = 2; usedNames.has(fileName.toLowerCase()); suffix++) {
+      fileName = `${baseName} (${suffix})`;
+    }
+    usedNames.add(fileName.toLowerCase());
+    zip.file(`${fileName}.csv`, `\uFEFF${exportSheetToCsv(sheet, getValue)}`);
+  }
+
+  return zip.generateAsync({ type: "arraybuffer" });
+}
+
 const PLAIN_NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 

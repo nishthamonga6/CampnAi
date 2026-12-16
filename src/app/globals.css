@@ -2501,6 +2501,13 @@ h1 {
   text-align: left;
 }
 
+.sidebar-download-all {
+  width: 100%;
+  min-height: 34px;
+  justify-content: center;
+  margin: 0 0 8px;
+}
+
 .sidebar-file-download span {
   overflow: hidden;
   text-overflow: ellipsis;
