@@ -9,7 +9,7 @@ import {
   type OperationOutcome,
   type RecordedOperation,
 } from "@/lib/workbook/operations";
-import { createTeamStore, RemoteUnavailableError, WorkbookConflictError, type WorkbookStore } from "@/lib/workbook/store";
+import { createTeamStore, isDatabaseNotConfigured, RemoteUnavailableError, WorkbookConflictError, type WorkbookStore } from "@/lib/workbook/store";
 import type { Sheet, Workbook } from "@/lib/workbook/types";
 import { parseWorkbook } from "@/lib/workbook/validate";
 
@@ -94,7 +94,11 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
         setHistory((h) => (h.present ? h : { past: [], present: fallback, future: [] }));
         offlineNoticeShown.current = true;
         setSaveState("local");
-        setLoadError(`${remoteError} Showing the copy saved in this browser. Changes are kept here and will reach the team once the shared workspace is reachable.`);
+        setLoadError(
+          isDatabaseNotConfigured(remoteError)
+            ? "Working offline: the database isn't connected on this server. Your sheets are saved in this browser and will sync once it's connected."
+            : `${remoteError} Showing the copy saved in this browser. Changes are kept here and will reach the team once the shared workspace is reachable.`,
+        );
         setReady(true);
       });
     return () => {
@@ -166,7 +170,11 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
             setSaveState("local");
             if (!offlineNoticeShown.current) {
               offlineNoticeShown.current = true;
-              setSaveError(`${error.message} Your changes are saved in this browser.`);
+              setSaveError(
+                isDatabaseNotConfigured(error.message)
+                  ? "Working offline: the database isn't connected on this server. Your changes are saved in this browser."
+                  : `${error.message} Your changes are saved in this browser.`,
+              );
             }
             return;
           }

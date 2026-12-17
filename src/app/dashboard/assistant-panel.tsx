@@ -7,7 +7,7 @@ import { buildCsvContext } from "@/lib/csv-context";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, usedRange } from "@/lib/workbook/model";
 import { OperationError, type RecordedOperation } from "@/lib/workbook/operations";
-import type { ChatTurn, WorkbookStore } from "@/lib/workbook/store";
+import { isDatabaseNotConfigured, type ChatTurn, type WorkbookStore } from "@/lib/workbook/store";
 import type { Sheet, Workbook } from "@/lib/workbook/types";
 import { gzipJson, prepareImage, readSpreadsheetFile } from "./workbook-io";
 
@@ -375,11 +375,13 @@ export function AssistantPanel({
       </div>
 
 
-      {historyError && (
+      {historyError && (isDatabaseNotConfigured(historyError) ? (
+        <p className="chat-offline-note">Chat history is kept in this browser only while the database isn&apos;t connected.</p>
+      ) : (
         <p className="chat-persistence-error" role="alert">
           Conversation history is not synchronized: {historyError}
         </p>
-      )}
+      ))}
 
       <div className="chat-messages" role="log" aria-live="polite" aria-label="AI chat" ref={logRef}>
         {entries.length === 0 ? (

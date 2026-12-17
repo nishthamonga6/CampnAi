@@ -143,6 +143,11 @@ class RemoteRequestError extends Error {
   }
 }
 
+/** True when the server reports that no database is connected (no MONGODB_URI), as opposed to a passing outage. */
+export function isDatabaseNotConfigured(message: string) {
+  return /MongoDB is not configured/i.test(message);
+}
+
 export class WorkbookConflictError extends Error {
   constructor(
     readonly latestWorkbook: Workbook | null,
