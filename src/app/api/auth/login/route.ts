@@ -11,7 +11,10 @@ import { describeMongoError, getMongoDb, logMongoError, MongoConfigurationError 
 
 export const runtime = "nodejs";
 
-const WRONG_CREDENTIALS = "That email or password is not correct.";
+const WRONG_TEAM_PASSWORD = "That password is not correct for the team login.";
+const WRONG_PASSWORD = "That password is not correct. Check Caps Lock, or use Forgot password? to set a new one.";
+// Sign-up already says when an email is taken, so naming a missing account here reveals nothing new.
+const NO_ACCOUNT = "There is no account for this email yet. Use Sign up to create one.";
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -38,7 +41,7 @@ export async function POST(request: Request) {
   const teamPassword = process.env.CAMPNAI_TEAM_PASSWORD ?? "";
   if (teamEmail && normalizedEmail === teamEmail) {
     if (!teamPassword || !safeCredentialMatch(password, teamPassword)) {
-      return NextResponse.json({ error: WRONG_CREDENTIALS }, { status: 401 });
+      return NextResponse.json({ error: WRONG_TEAM_PASSWORD }, { status: 401 });
     }
     await createTeamSession(teamEmail);
     return NextResponse.json({ ok: true });
@@ -50,8 +53,9 @@ export async function POST(request: Request) {
   }
   try {
     const account = await (await getMongoDb()).collection<AccountDocument>("accounts").findOne({ _id: normalizedEmail });
-    if (!account || !await verifyAccountPassword(password, account.passwordSalt, account.passwordHash)) {
-      return NextResponse.json({ error: WRONG_CREDENTIALS }, { status: 401 });
+    if (!account) return NextResponse.json({ error: NO_ACCOUNT }, { status: 404 });
+    if (!await verifyAccountPassword(password, account.passwordSalt, account.passwordHash)) {
+      return NextResponse.json({ error: WRONG_PASSWORD }, { status: 401 });
     }
     await createTeamSession(normalizedEmail);
     return NextResponse.json({ ok: true });
