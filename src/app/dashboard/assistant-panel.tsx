@@ -87,6 +87,14 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
 };
 
+function PaperclipIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="m20.5 11.5-8.1 8.1a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function AssistantPanel({
   aiProvider,
   workbook,
@@ -123,6 +131,14 @@ export function AssistantPanel({
   const [attaching, setAttaching] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // The message box grows with its text, up to a few lines, then scrolls.
+  useEffect(() => {
+    const box = textareaRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${Math.min(box.scrollHeight, 160)}px`;
+  }, [input]);
   const chatLoaded = useRef(true);
   const historySaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const supportsWorkbookTools = aiProvider !== null;
@@ -358,13 +374,6 @@ export function AssistantPanel({
         </span>
       </div>
 
-      <p className="ai-disclosure">
-        {icons.lock}
-        {supportsWorkbookTools
-          ? `When you ask, your request, recent chat, the workbook and any attachment are sent to ${aiProvider === "gemini" ? "Google Gemini" : aiProvider === "openai" ? "OpenAI" : "Claude"} so it can read and edit your sheets. Each visit starts a new chat; use New chat to clear the conversation at any time.`
-          : "Your question, recent chat, column summaries and sample rows are sent to the AI provider when you ask."}{" "}
-        Avoid personal or sensitive data.
-      </p>
 
       {historyError && (
         <p className="chat-persistence-error" role="alert">
@@ -424,7 +433,12 @@ export function AssistantPanel({
             </article>
           ))
         )}
-        {sending && <p className="chat-thinking" role="status">Working on it…</p>}
+        {sending && (
+          <p className="chat-thinking" role="status">
+            <span className="chat-typing" aria-hidden="true"><i /><i /><i /></span>
+            Working on it…
+          </p>
+        )}
       </div>
 
       {error && (
@@ -438,13 +452,13 @@ export function AssistantPanel({
         </div>
       )}
 
-      <div className="chat-suggestions" aria-label="Suggested requests">
+      {!entries.length && <div className="chat-suggestions" aria-label="Suggested requests">
         {suggestions.map(([label, prompt]) => (
           <button key={label} type="button" disabled={sending} onClick={() => void ask(prompt)}>
             {label}
           </button>
         ))}
-      </div>
+      </div>}
 
       {attachment && (
         <div className="chat-attachment">
@@ -463,12 +477,16 @@ export function AssistantPanel({
               void ask(input);
             }
           }}
-          placeholder={supportsWorkbookTools ? `Ask anything, or e.g. "make the headers bold with a blue background" (selected: ${selectionRange})` : "Ask CampnAi anything…"}
+          ref={textareaRef}
+          placeholder={supportsWorkbookTools ? "Ask a question or tell CampnAi what to change…" : "Ask CampnAi anything…"}
           aria-label="Ask CampnAi"
           maxLength={supportsWorkbookTools ? 4000 : 1200}
-          rows={2}
+          rows={1}
           disabled={sending}
         />
+        <span className="chat-form-hint">
+          {supportsWorkbookTools ? `Selected ${selectionRange} · ` : ""}Enter to send
+        </span>
         <div className="chat-form-actions">
           {supportsWorkbookTools && (
             <>
@@ -482,18 +500,33 @@ export function AssistantPanel({
                   e.currentTarget.value = "";
                 }}
               />
-              <button type="button" className="chat-attach-button" disabled={sending || attaching} onClick={() => fileInput.current?.click()} title="Attach a reference Excel/CSV file or a screenshot">
-                {attaching ? "Reading…" : "Attach"}
+              <button
+                type="button"
+                className="chat-attach-button"
+                disabled={sending || attaching}
+                onClick={() => fileInput.current?.click()}
+                title="Attach a reference Excel/CSV file or a screenshot"
+                aria-label="Attach a file or screenshot"
+              >
+                <PaperclipIcon />
+                <span>{attaching ? "Reading…" : "Attach"}</span>
               </button>
             </>
           )}
-          <button className="chat-send-button" type="submit" disabled={!input.trim() || sending} aria-label="Send message">
-            {sending ? "Working…" : "Ask"}
-            {!sending && icons.send}
+          <button className="chat-send-button" type="submit" disabled={!input.trim() || sending} aria-label="Send message" title="Send">
+            {icons.send}
           </button>
         </div>
       </form>
-      <p className="ai-cost-note">AI replies use your configured provider API and may incur charges.</p>
+      <p
+        className="ai-footnote"
+        title={supportsWorkbookTools
+          ? "When you ask, your request, recent chat, the workbook and any attachment are sent to the AI provider so it can read and edit your sheets. Avoid personal or sensitive data. Shift+Enter adds a new line. Each visit starts a new chat; use New chat to clear it."
+          : "Your question, recent chat, column summaries and sample rows are sent to the AI provider when you ask."}
+      >
+        {icons.lock}
+        <span>Sent to {aiProvider === "gemini" ? "Google Gemini" : aiProvider === "openai" ? "OpenAI" : aiProvider === "anthropic" ? "Claude" : "your AI provider"} when you ask · may incur charges</span>
+      </p>
     </section>
   );
 }
