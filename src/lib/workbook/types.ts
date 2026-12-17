@@ -211,9 +211,13 @@ export type WorkbookFileRecord = {
   contentHash?: string;
   contentStored?: boolean;
   workspaceScope?: "personal" | "shared";
-  /** Set on team files copied from a member's workspace with Publish to team. */
+  /** Set on team files copied from a member's drafts with Go live: who and when, last time. */
   publishedBy?: string;
   publishedAt?: string;
+  /** When the file first went live; differs from publishedAt once it has been updated. */
+  firstPublishedAt?: string;
+  /** On a member's draft: when it last went live. */
+  liveAt?: string;
 };
 
 export const DEFAULT_COL_WIDTH = 110;

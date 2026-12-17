@@ -88,6 +88,9 @@ export async function POST(request: Request) {
 
     const teamFileId = publishedId(session.email, file.id);
     const author = session.email.split("@")[0];
+    const earlier = (await workspaces.findOne({ _id: teamId }, { projection: { files: 1 } }))?.files?.find(
+      (item) => item.id === teamFileId,
+    );
 
     // Save the sheets with an optimistic revision check, retrying if the team edits at the same time.
     let publishedSheetIds: string[] = [];
@@ -164,11 +167,14 @@ export async function POST(request: Request) {
       contentStored: contentStored && file.contentStored !== false,
       publishedBy: session.email,
       publishedAt: now,
+      firstPublishedAt: earlier?.firstPublishedAt ?? earlier?.publishedAt ?? now,
     };
     await workspaces.updateOne({ _id: teamId }, { $pull: { files: { id: teamFileId } } });
     await workspaces.updateOne({ _id: teamId }, { $push: { files: record }, $set: { updatedAt: new Date() } });
+    // Mark the member's draft as live, so their list can show it.
+    await workspaces.updateOne({ _id: memberId, "files.id": file.id }, { $set: { "files.$.liveAt": now } });
 
-    return NextResponse.json({ ok: true, file: record });
+    return NextResponse.json({ ok: true, file: record, liveAt: now, updated: !!earlier });
   } catch (error) {
     if (!(error instanceof MongoConfigurationError)) logMongoError("api/publish", error);
     return fail(describeMongoError(error) ?? "Could not publish the file. Try again shortly.", 503);

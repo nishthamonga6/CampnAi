@@ -31,10 +31,11 @@ export default function DashboardClient({
   aiProvider: AIProvider;
   isTeamAccount: boolean;
 }) {
-  // The team login edits the shared team workspace; every other account sees
-  // only the team sheets, view-only.
+  // The team login edits the team sheets. Members see the live team sheets
+  // (view-only) and their own drafts, which they put live with Go live.
   const workspaceMode = "shared" as const;
-  const teamView = !isTeamAccount;
+  const [target, setTarget] = useState<{ view: "team" | "drafts"; fileId?: string }>({ view: "team" });
+  const teamView = !isTeamAccount && target.view === "team";
   return (
     <DashboardWorkspace
       key={`${email.toLowerCase()}:${workspaceMode}:${teamView ? "team" : "mine"}`}
@@ -43,6 +44,8 @@ export default function DashboardClient({
       workspaceMode={workspaceMode}
       isTeamAccount={isTeamAccount}
       teamView={teamView}
+      openFileId={target.fileId}
+      onOpen={isTeamAccount ? undefined : (view, fileId) => setTarget({ view, fileId })}
     />
   );
 }
@@ -53,13 +56,19 @@ function DashboardWorkspace({
   workspaceMode,
   isTeamAccount,
   teamView,
+  openFileId,
+  onOpen,
 }: {
   email: string;
   aiProvider: AIProvider;
   workspaceMode: "shared" | "personal";
   isTeamAccount: boolean;
-  /** A member looking at the team workspace: everything is view-only. */
+  /** A member looking at the live team sheets: everything is view-only. */
   teamView: boolean;
+  /** A file to open once this view has loaded. */
+  openFileId?: string;
+  /** Members only: switch between the team sheets and their drafts. */
+  onOpen?: (view: "team" | "drafts", fileId?: string) => void;
 }) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -80,6 +89,9 @@ function DashboardWorkspace({
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [publishingFileId, setPublishingFileId] = useState<string | null>(null);
+  const [otherFiles, setOtherFiles] = useState<WorkbookFileRecord[]>([]);
+  const [otherFilesTick, setOtherFilesTick] = useState(0);
+  const openedFileRef = useRef(false);
   // Only used on narrow screens, where the AI dock slides in instead of always showing.
   const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -126,6 +138,31 @@ function DashboardWorkspace({
       cancelled = true;
     };
   }, [book.store]);
+
+  // Members see both lists: load the one this view's workbook doesn't cover.
+  useEffect(() => {
+    if (isTeamAccount) return;
+    let cancelled = false;
+    fetch(`/api/csv-files?scope=${teamView ? "shared" : "team"}`, { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : { files: [] }))
+      .then((result: { files?: WorkbookFileRecord[] }) => {
+        if (!cancelled) setOtherFiles(Array.isArray(result.files) ? result.files : []);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isTeamAccount, teamView, otherFilesTick]);
+
+  // Open the file picked in the other list once this view has loaded.
+  useEffect(() => {
+    if (!openFileId || openedFileRef.current || !workbook) return;
+    const file = files.find((item) => item.id === openFileId);
+    if (!file) return;
+    openedFileRef.current = true;
+    const target = file.sheetIds.find((id) => workbook.sheets.some((item) => item.id === id));
+    if (target) book.setActiveSheet(target);
+  }, [openFileId, files, workbook, book]);
 
   async function registerImportedFile(
     file: File,
@@ -347,14 +384,16 @@ function DashboardWorkspace({
     setNotice("");
   }
 
-  /** Copies one of this member's files to the team workspace; publishing again replaces the team copy. */
+  /** Puts one of this member's drafts on the team sheets; going live again updates the team copy. */
   async function publishFile(file: WorkbookFileRecord) {
     if (book.saveState === "saving" || book.saveState === "local" || book.saveState === "error") {
-      setNotice("Wait until your latest changes are saved, then publish again.");
+      setNotice("Wait until your latest changes are saved, then press Go live again.");
       return;
     }
     if (!window.confirm(
-      `Publish ${file.name} to the team sheets?\n\nEveryone with a @campnai.com account will see it. Later edits stay private until you publish again, which replaces the team copy.`,
+      file.liveAt
+        ? `Update ${file.name} on the team sheets with your latest changes?\n\nThe team will see it as updated by you.`
+        : `Put ${file.name} live on the team sheets?\n\nEveryone with a @campnai.com account will see it, marked as added by you. Later edits stay in your drafts until you press Go live again.`,
     )) return;
     setPublishingFileId(file.id);
     try {
@@ -363,11 +402,18 @@ function DashboardWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fileId: file.id }),
       });
-      const result = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(result.error ?? "Could not publish the file.");
-      setNotice(`Published ${file.name} to the team sheets. Publish again any time to update the team copy.`);
+      const result = (await response.json().catch(() => ({}))) as { error?: string; liveAt?: string; updated?: boolean };
+      if (!response.ok) throw new Error(result.error ?? "Could not put the file live.");
+      const liveAt = result.liveAt ?? new Date().toISOString();
+      setFiles((current) => current.map((item) => (item.id === file.id ? { ...item, liveAt } : item)));
+      setOtherFilesTick((tick) => tick + 1);
+      setNotice(
+        result.updated
+          ? `${file.name} is updated on the team sheets.`
+          : `${file.name} is live on the team sheets. Press Go live again after changes to update it.`,
+      );
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not publish the file.");
+      setNotice(error instanceof Error ? error.message : "Could not put the file live.");
     } finally {
       setPublishingFileId(null);
     }
@@ -578,6 +624,72 @@ function DashboardWorkspace({
     }
   }
 
+  /** One file in the sidebar. Files in the list this view doesn't show open by switching views. */
+  function renderFileRow(file: WorkbookFileRecord, current: boolean, list: "team" | "drafts") {
+    const author = authorLabel(file);
+    const isDraft = list === "drafts";
+    return (
+      <div className="sidebar-file-entry" key={file.id}>
+        <div className="sidebar-file-row">
+          <button
+            className={`sidebar-file-button${current && file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
+            type="button"
+            title={author ? `${file.name} — ${author}` : file.name}
+            onClick={() => (current ? selectFile(file) : onOpen?.(list, file.id))}
+          >
+            <FileIcon />
+            <span className="sidebar-file-text">
+              <span className="sidebar-file-name">{file.name}</span>
+              {author && <small className="sidebar-file-author">{author}</small>}
+              {isDraft && (
+                <small className={`sidebar-file-author${file.liveAt ? " is-live" : ""}`}>
+                  {file.liveAt ? `Live · ${timeAgo(file.liveAt)}` : "Draft · not live"}
+                </small>
+              )}
+            </span>
+          </button>
+          {current && (
+            <button
+              className="sidebar-file-download-icon"
+              type="button"
+              title={`Download updated ${file.name}`}
+              aria-label={`Download updated ${file.name}`}
+              disabled={!canDownload || deletingFileId !== null}
+              onClick={() => void downloadFileWorkbook(file)}
+            >
+              <DownloadIcon />
+            </button>
+          )}
+          {current && !teamView && (
+            <button
+              className="sidebar-file-delete"
+              type="button"
+              title={`Delete ${file.name}`}
+              aria-label={`Delete ${file.name}`}
+              disabled={deletingFileId !== null}
+              onClick={() => void deleteFile(file)}
+            >
+              <TrashIcon />
+            </button>
+          )}
+        </div>
+        {current && isDraft && (
+          <div className="sidebar-file-actions">
+            <button
+              className="go-live-button"
+              type="button"
+              title={file.liveAt ? `Update ${file.name} on the team sheets` : `Put ${file.name} live on the team sheets`}
+              disabled={publishingFileId !== null || deletingFileId !== null}
+              onClick={() => void publishFile(file)}
+            >
+              {publishingFileId === file.id ? "Going live…" : file.liveAt ? "Update live copy" : "Go live"}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className={`dashboard-shell has-ai-dock${aiDockOpen ? " ai-dock-open" : ""}`}>
       <aside className="dashboard-sidebar">
@@ -590,89 +702,69 @@ function DashboardWorkspace({
           <GridIcon />
           <span>Upload &amp; Search</span>
         </a>
-        <section className="sidebar-files">
-          <button
-            className="sidebar-files-toggle"
-            id="csv-files-heading"
-            type="button"
-            aria-expanded={filesExpanded}
-            aria-controls="csv-file-list"
-            onClick={() => setFilesExpanded((expanded) => !expanded)}
-          >
-            <FolderIcon />
-            <span>All CSV Files</span>
-            <span className="sidebar-files-count">{files.length}</span>
-            <ChevronIcon expanded={filesExpanded} />
-          </button>
-          {filesExpanded && (
-            <div className="sidebar-file-list" id="csv-file-list">
-              {files.length ? (
-                files.map((file) => (
-                  <div className="sidebar-file-entry" key={file.id}>
-                    <div className="sidebar-file-row">
-                      <button
-                        className={`sidebar-file-button${file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
-                        type="button"
-                        title={file.name}
-                        onClick={() => selectFile(file)}
-                      >
-                        <FileIcon />
-                        <span>{file.name}</span>
-                        {file.publishedBy && (
-                          <small className="sidebar-file-author">by {file.publishedBy.split("@")[0]}</small>
-                        )}
-                      </button>
-                      {!isTeamAccount && !teamView && (
-                        <button
-                          className="sidebar-file-download-icon"
-                          type="button"
-                          title={`Publish ${file.name} to the team sheets`}
-                          aria-label={`Publish ${file.name} to the team sheets`}
-                          disabled={publishingFileId !== null || deletingFileId !== null}
-                          onClick={() => void publishFile(file)}
-                        >
-                          <PublishIcon />
-                        </button>
-                      )}
-                      <button
-                        className="sidebar-file-download-icon"
-                        type="button"
-                        title={`Download updated ${file.name}`}
-                        aria-label={`Download updated ${file.name}`}
-                        disabled={!canDownload || deletingFileId !== null}
-                        onClick={() => void downloadFileWorkbook(file)}
-                      >
-                        <DownloadIcon />
-                      </button>
-                      {!teamView && (
-                        <button
-                          className="sidebar-file-delete"
-                          type="button"
-                          title={`Delete ${file.name}`}
-                          aria-label={`Delete ${file.name}`}
-                          disabled={deletingFileId !== null}
-                          onClick={() => void deleteFile(file)}
-                        >
-                          <TrashIcon />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="sidebar-files-empty">
-                  {teamView ? "The team hasn't added any files yet." : "Uploaded files will appear here."}
-                </p>
-              )}
-              {!teamView && (
+        {isTeamAccount ? (
+          <section className="sidebar-files">
+            <button
+              className="sidebar-files-toggle"
+              id="csv-files-heading"
+              type="button"
+              aria-expanded={filesExpanded}
+              aria-controls="csv-file-list"
+              onClick={() => setFilesExpanded((expanded) => !expanded)}
+            >
+              <FolderIcon />
+              <span>Team sheets</span>
+              <span className="sidebar-files-count">{files.length}</span>
+              <ChevronIcon expanded={filesExpanded} />
+            </button>
+            {filesExpanded && (
+              <div className="sidebar-file-list" id="csv-file-list">
+                {files.length ? files.map((file) => renderFileRow(file, true, "team")) : (
+                  <p className="sidebar-files-empty">Uploaded files will appear here.</p>
+                )}
                 <button type="button" className="sidebar-upload-button" onClick={() => fileInput.current?.click()}>
                   <UploadIcon />
                   Upload a file
                 </button>
-              )}
-            </div>
-          )}
-        </section>
+              </div>
+            )}
+          </section>
+        ) : (
+          <>
+            <section className="sidebar-files">
+              <p className="sidebar-files-heading">
+                <FolderIcon />
+                <span>Team sheets</span>
+                <span className="sidebar-files-count">{(teamView ? files : otherFiles).length}</span>
+              </p>
+              <div className="sidebar-file-list">
+                {(teamView ? files : otherFiles).length
+                  ? (teamView ? files : otherFiles).map((file) => renderFileRow(file, teamView, "team"))
+                  : <p className="sidebar-files-empty">Nothing is live yet.</p>}
+              </div>
+            </section>
+            <section className="sidebar-files">
+              <p className="sidebar-files-heading">
+                <FileIcon />
+                <span>My drafts</span>
+                <span className="sidebar-files-count">{(teamView ? otherFiles : files).length}</span>
+              </p>
+              <div className="sidebar-file-list">
+                {(teamView ? otherFiles : files).length
+                  ? (teamView ? otherFiles : files).map((file) => renderFileRow(file, !teamView, "drafts"))
+                  : <p className="sidebar-files-empty">Only you see drafts until you press Go live.</p>}
+                <button
+                  type="button"
+                  className="sidebar-upload-button"
+                  onClick={() => (teamView ? onOpen?.("drafts") : fileInput.current?.click())}
+                >
+                  <UploadIcon />
+                  {teamView ? "Add or update data" : "Upload a file"}
+                </button>
+              </div>
+            </section>
+          </>
+        )}
         <div className="sidebar-bottom">
           <div className="user-chip">
             <span className="user-avatar" aria-hidden="true">{email.charAt(0).toUpperCase()}</span>
@@ -688,9 +780,9 @@ function DashboardWorkspace({
       <main className="dashboard-main">
         <header className="dashboard-topbar">
           <div className="breadcrumbs">
-            <span>Workspace</span>
+            <span>CampnAi</span>
             <span aria-hidden="true">/</span>
-            <strong>{isTeamAccount ? "Team workspace" : teamView ? "Team sheets" : "My workspace"}</strong>
+            <strong>{isTeamAccount || teamView ? "Team sheets" : "My drafts"}</strong>
           </div>
           <div className="secure-badge">
             <LockIcon />
@@ -705,15 +797,15 @@ function DashboardWorkspace({
           <div className="dashboard-heading">
             <div>
               <p className="dashboard-eyebrow">
-                {isTeamAccount ? "SHARED TEAM WORKSPACE" : teamView ? "TEAM SHEETS · VIEW ONLY" : "PERSONAL WORKSPACE"}
+                {isTeamAccount ? "TEAM SHEETS" : teamView ? "TEAM SHEETS · VIEW ONLY" : "MY DRAFTS · ONLY YOU SEE THESE"}
               </p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
                 {isTeamAccount
-                  ? "Everyone with a @campnai.com account can view these sheets."
+                  ? "Everyone with a @campnai.com account can view these sheets. Files members put live show who added or updated them."
                   : teamView
-                    ? "Sheets shared by the team. You can view, search, and download them, but not change them."
-                    : "Your uploads and changes are private. Use the publish button next to a file to share it on the team sheets."}
+                    ? "The live team sheets. To add or update data, use Add or update data, then press Go live."
+                    : "Upload or edit here, then press Go live on a file to put it on the team sheets. The team sees who added or updated it."}
               </p>
             </div>
             <button type="button" className="browse-button automator-jump" onClick={() => setAiDockOpen(true)}>
@@ -814,7 +906,7 @@ function DashboardWorkspace({
               <LockIcon />
               {isTeamAccount
                 ? "Files here appear on every @campnai.com account's Team sheets view. The AI assistant receives workbook context only when you ask."
-                : "Your files stay private until you publish them. The AI assistant receives workbook context only when you ask."}
+                : "Your drafts stay private until you press Go live. The AI assistant receives workbook context only when you ask."}
             </p>
           </section>}
 
@@ -1005,6 +1097,24 @@ function DashboardWorkspace({
   );
 }
 
+/** "Added by asha · 2h ago" or "Updated by asha · 5m ago" for files put live by a member. */
+function authorLabel(file: WorkbookFileRecord) {
+  if (!file.publishedBy) return "";
+  const who = file.publishedBy.split("@")[0];
+  const updated = !!file.firstPublishedAt && !!file.publishedAt && file.firstPublishedAt !== file.publishedAt;
+  return `${updated ? "Updated" : "Added"} by ${who}${file.publishedAt ? ` · ${timeAgo(file.publishedAt)}` : ""}`;
+}
+
+function timeAgo(iso: string) {
+  const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (!Number.isFinite(seconds)) return "";
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
+  if (seconds < 30 * 86_400) return `${Math.floor(seconds / 86_400)}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
 function BrandMark() {
   return (
     <svg className="brand-mark" viewBox="0 0 44 44" fill="none" aria-hidden="true">
@@ -1092,15 +1202,6 @@ function UploadIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <path d="M12 15V4m0 0L7.8 8.2M12 4l4.2 4.2M5 14.5v4.2c0 .7.6 1.3 1.3 1.3h11.4c.7 0 1.3-.6 1.3-1.3v-4.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function PublishIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <circle cx="9" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M3.5 19c.6-3.1 2.8-5 5.5-5s4.9 1.9 5.5 5M17 8v7m-3.5-3.5h7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
     </svg>
   );
 }
