@@ -4,10 +4,151 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+/** Two steps: send a code to the email, then enter the code and a new password. */
+function ForgotPasswordForm({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
+  const [step, setStep] = useState<"email" | "code">("email");
+  const [email, setEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  async function post(url: string, body: Record<string, unknown>) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+    if (!response.ok) throw new Error(result.error ?? "Something went wrong. Please try again.");
+    return result;
+  }
+
+  async function sendCode(event?: FormEvent<HTMLFormElement>) {
+    event?.preventDefault();
+    if (event && !event.currentTarget.reportValidity()) return;
+    setMessage("");
+    setIsSubmitting(true);
+    try {
+      const result = await post("/api/auth/forgot", { email });
+      setNotice(result.message ?? "Check your inbox for a 6-digit code.");
+      setStep("code");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not send the code.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function resetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+    const data = new FormData(form);
+    if (data.get("password") !== data.get("confirm")) {
+      setMessage("The two passwords don't match.");
+      return;
+    }
+    setMessage("");
+    setIsSubmitting(true);
+    try {
+      await post("/api/auth/reset", { email, code: data.get("code"), password: data.get("password") });
+      onDone();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not reset the password.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  if (step === "email") {
+    return (
+      <form className="form" noValidate onSubmit={sendCode}>
+        <div className="field">
+          <label className="field-label" htmlFor="reset-email">CampnAi email</label>
+          <input
+            id="reset-email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@campnai.com"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+          />
+        </div>
+        <div className="form-options">
+          <button type="button" className="text-link link-button" onClick={onBack}>Back to sign in</button>
+        </div>
+        <button className="submit-button" type="submit" disabled={isSubmitting}>
+          <span>{isSubmitting ? "Sending…" : "Send code"}</span>
+        </button>
+        <p className="form-message" role="alert" aria-live="polite">{message}</p>
+      </form>
+    );
+  }
+
+  return (
+    <form className="form" noValidate onSubmit={resetPassword}>
+      <p className="form-notice" role="status">{notice}</p>
+      <div className="field">
+        <label className="field-label" htmlFor="reset-code">6-digit code</label>
+        <input
+          id="reset-code"
+          name="code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          placeholder="123456"
+          pattern="\s*\d{3}\s*\d{3}\s*"
+          maxLength={7}
+          required
+        />
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="reset-password">New password</label>
+        <div className="input-wrap">
+          <input
+            className="password-input"
+            id="reset-password"
+            name="password"
+            type="password"
+            autoComplete="new-password"
+            placeholder="At least 12 characters"
+            minLength={12}
+            required
+          />
+          <PasswordToggle inputId="reset-password" />
+        </div>
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="reset-confirm">Confirm new password</label>
+        <input
+          className="password-input"
+          id="reset-confirm"
+          name="confirm"
+          type="password"
+          autoComplete="new-password"
+          placeholder="Type it again"
+          minLength={12}
+          required
+        />
+      </div>
+      <div className="form-options">
+        <button type="button" className="text-link link-button" onClick={() => void sendCode()} disabled={isSubmitting}>
+          Send a new code
+        </button>
+        <button type="button" className="text-link link-button" onClick={onBack}>Back to sign in</button>
+      </div>
+      <button className="submit-button" type="submit" disabled={isSubmitting}>
+        <span>{isSubmitting ? "Please wait…" : "Reset password and sign in"}</span>
+      </button>
+      <p className="form-message" role="alert" aria-live="polite">{message}</p>
+    </form>
+  );
+}
+
 export default function Home() {
   const router = useRouter();
   const [message, setMessage] = useState("");
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authMode, setAuthMode] = useState<"signin" | "signup" | "forgot">("signin");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -88,12 +229,23 @@ export default function Home() {
         </section>
 
         <section className="auth-card" aria-labelledby="form-title">
-          <h2 id="form-title">{authMode === "signin" ? "Welcome back" : "Create your account"}</h2>
+          <h2 id="form-title">
+            {authMode === "signin" ? "Welcome back" : authMode === "signup" ? "Create your account" : "Reset your password"}
+          </h2>
           <p className="card-subtitle">
             {authMode === "signin"
               ? "Sign in with your account or the shared team login."
-              : "Use your @campnai.com email to get your own workspace."}
+              : authMode === "signup"
+                ? "Use your @campnai.com email to get your own workspace."
+                : "We'll email a 6-digit code to your @campnai.com address."}
           </p>
+
+          {authMode === "forgot" ? (
+            <ForgotPasswordForm
+              onBack={() => { setAuthMode("signin"); setMessage(""); }}
+              onDone={() => router.push("/dashboard")}
+            />
+          ) : (<>
 
           <div className="tabs" role="tablist" aria-label="Account access">
             <button type="button" className="tab" role="tab" aria-selected={authMode === "signin"} onClick={() => { setAuthMode("signin"); setMessage(""); }}>
@@ -143,7 +295,13 @@ export default function Home() {
             </div>
 
             <div className="form-options">
-              <span className="remember">For CampnAi employees</span>
+              {authMode === "signin" ? (
+                <button type="button" className="text-link link-button" onClick={() => { setAuthMode("forgot"); setMessage(""); }}>
+                  Forgot password?
+                </button>
+              ) : (
+                <span className="remember">For CampnAi employees</span>
+              )}
               {authMode === "signin" && <a
                 className="text-link"
                 href="mailto:hello@campnai.com?subject=Team%20account%20access"
@@ -164,6 +322,7 @@ export default function Home() {
               {message}
             </p>
           </form>
+          </>)}
 
           <p className="terms">
             The team login opens the shared team workspace. Accounts you create get their own private workspace.

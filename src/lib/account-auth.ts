@@ -9,6 +9,11 @@ export type AccountDocument = {
   passwordSalt: string;
   passwordHash: string;
   createdAt: Date;
+  /** Set while a password-reset code is outstanding. */
+  resetCodeHash?: string;
+  resetExpiresAt?: Date;
+  resetSentAt?: Date;
+  resetAttempts?: number;
 };
 
 function derivePassword(password: string, salt: string): Promise<Buffer> {
