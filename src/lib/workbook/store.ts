@@ -39,6 +39,8 @@ export interface WorkbookStore {
   loadLocalChat(): Promise<ChatTurn[]>;
   saveLocalChat(turns: ChatTurn[]): Promise<void>;
   saveChat(turns: ChatTurn[]): Promise<void>;
+  /** The server revision this browser last read or wrote (team stores only). */
+  remoteRevision?(): number;
 }
 
 const DB_NAME = "campnai";
@@ -456,6 +458,7 @@ export function createTeamStore(
   }
 
   return {
+    remoteRevision: () => revisions[scope],
     async load() {
       const remoteWorkbook = await readRemoteWorkspace(scope);
       const sharedWorkspace = scope === "personal" ? await loadSharedWorkspace() : null;

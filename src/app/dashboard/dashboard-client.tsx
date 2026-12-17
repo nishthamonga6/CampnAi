@@ -162,33 +162,54 @@ function DashboardWorkspace({
     };
   }, [isTeamAccount, teamView, otherFilesTick]);
 
-  // Who last changed each sheet: loaded with the workbook, after every save,
-  // and when you come back to the tab (to pick up teammates' changes).
+  // Who last changed each sheet, and whether a teammate saved something newer:
+  // checked with the workbook, after every save, every 20 seconds while the tab
+  // is visible, and when you come back to the tab.
   const [editsTick, setEditsTick] = useState(0);
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === "visible") setEditsTick((tick) => tick + 1);
     };
+    const timer = window.setInterval(refresh, 20_000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
+      window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
+  const { store: workbookStore, refreshFromServer } = book;
   useEffect(() => {
     if (book.saveState === "saving") return;
     let cancelled = false;
     fetch(`/api/workbook/edits?scope=${teamView ? "team" : "shared"}`, { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
-      .then((result: { edits?: Record<string, { by: string; at: string; team?: boolean }> } | null) => {
-        if (!cancelled && result?.edits) setSheetEdits(result.edits);
+      .then(async (result: { edits?: Record<string, { by: string; at: string; team?: boolean }>; revision?: number } | null) => {
+        if (cancelled || !result?.edits) return;
+        setSheetEdits(result.edits);
+        const known = workbookStore.remoteRevision?.();
+        if (typeof result.revision !== "number" || known === undefined || result.revision <= known) return;
+        // A teammate saved a newer version: bring it in (only if nothing here is unsaved).
+        if (!(await refreshFromServer()) || cancelled) return;
+        const latestFiles = await workbookStore.listFiles().catch(() => null);
+        if (cancelled) return;
+        if (latestFiles) setFiles(latestFiles);
+        setOtherFilesTick((tick) => tick + 1);
+        const newest = Object.values(result.edits)
+          .filter((edit) => edit.by.toLowerCase() !== email.toLowerCase())
+          .sort((a, b) => b.at.localeCompare(a.at))[0];
+        setNotice(
+          newest
+            ? `Showing the latest changes from ${personName(newest.by, { team: newest.team })}.`
+            : "Showing the latest team changes.",
+        );
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [teamView, book.saveState, editsTick]);
+  }, [teamView, book.saveState, editsTick, workbookStore, refreshFromServer, email]);
 
   const activeEdit = sheetId ? sheetEdits[sheetId] : undefined;
   const lastEdit = activeEdit

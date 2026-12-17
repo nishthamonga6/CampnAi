@@ -112,6 +112,7 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
     if (!present || !ready || present === lastSynced.current) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
       setSaveState("saving");
       store
         .save(present)
@@ -184,6 +185,7 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
     }, 400);
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveTimer.current = null;
     };
   }, [present, ready, store]);
 
@@ -320,6 +322,28 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
     [commit, history.present],
   );
 
+  /**
+   * Picks up changes teammates saved since this page loaded. Only runs when
+   * nothing here is unsaved or waiting for confirmation, so no edit is lost.
+   * Resolves true if the workbook was replaced with the newer copy.
+   */
+  const refreshFromServer = useCallback(async (): Promise<boolean> => {
+    const current = historyRef.current.present;
+    const idle = () =>
+      !preview && !saveTimer.current && historyRef.current.present === lastSynced.current && ready;
+    if (!current || !idle()) return false;
+    const latest = await store.loadLatest();
+    // Something changed here while loading: keep the local edits and let them save.
+    if (!latest || !idle() || historyRef.current.present !== current) return false;
+    // Stay on the sheet being viewed, and don't save that choice back (it would ping-pong between viewers).
+    const keepSheet = latest.sheets.some((sheet) => sheet.id === current.activeSheetId);
+    const next = keepSheet ? { ...latest, activeSheetId: current.activeSheetId } : latest;
+    lastSynced.current = next;
+    historyRef.current = { past: [], present: next, future: [] };
+    setHistory(historyRef.current);
+    return true;
+  }, [preview, ready, store]);
+
   const workbook = preview ? preview.proposed : history.present;
   const activeSheet = workbook ? findSheet(workbook, workbook.activeSheetId) : null;
 
@@ -336,6 +360,7 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
     canUndo: history.past.length > 0 && !preview,
     canRedo: history.future.length > 0 && !preview,
     store,
+    refreshFromServer,
     apply,
     undo,
     redo,
