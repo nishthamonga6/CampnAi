@@ -41,6 +41,13 @@ export interface WorkbookStore {
   saveChat(turns: ChatTurn[]): Promise<void>;
   /** The server revision this browser last read or wrote (team stores only). */
   remoteRevision?(): number;
+  /**
+   * Keeps an edit in this browser at once, marked as not yet in MongoDB, so a
+   * reload or a closed tab before the upload finishes uploads it next time.
+   */
+  saveDraft?(workbook: Workbook): Promise<void>;
+  /** Edits from before a reload that a newer team version replaced; returned once. */
+  takeRecoveredDraft?(): Workbook | null;
 }
 
 const DB_NAME = "campnai";
@@ -241,16 +248,27 @@ export function createTeamStore(
   const pendingKey = `pending:${scopedAccountKey}`;
   const sharedQuery = teamView ? "?scope=team" : "?scope=shared";
   const scopeQuery = (workspaceScope: WorkspaceScope) => workspaceScope === "shared" ? sharedQuery : "";
-  const setPending = (value: boolean) =>
-    withStore<unknown>("readwrite", (s) => (value ? s.put(true, pendingKey) : s.delete(pendingKey)) as IDBRequest<unknown>).then(
+  // The pending marker holds the server revision the unsent edits were made on
+  // (true: an older marker without one, from an offline save).
+  type PendingMarker = true | { revision: number };
+  const setPending = (value: false | PendingMarker) =>
+    withStore<unknown>("readwrite", (s) => (value ? s.put(value, pendingKey) : s.delete(pendingKey)) as IDBRequest<unknown>).then(
       () => undefined,
       () => undefined,
     );
-  const hasPending = () =>
+  const readPending = () =>
     withStore<unknown>("readonly", (s) => s.get(pendingKey)).then(
-      (value) => value === true,
-      () => false,
+      (value): PendingMarker | null =>
+        value === true
+          ? true
+          : value && typeof value === "object" && Number.isSafeInteger((value as { revision?: unknown }).revision)
+            ? { revision: (value as { revision: number }).revision }
+            : null,
+      () => null,
     );
+  // Bumped by every draft, so a finished upload only clears the marker if no newer edit came in meanwhile.
+  let draftSeq = 0;
+  let recoveredDraft: Workbook | null = null;
 
   async function remote<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (offline && Date.now() < offline.until) throw new RemoteUnavailableError(offline.message);
@@ -463,11 +481,16 @@ export function createTeamStore(
       const remoteWorkbook = await readRemoteWorkspace(scope);
       const sharedWorkspace = scope === "personal" ? await loadSharedWorkspace() : null;
 
-      // Changes made here while the database was unreachable are uploaded, not discarded.
-      if (await hasPending()) {
+      // Changes not yet uploaded (offline, or the page reloaded mid-save) are uploaded, not discarded.
+      const pending = await readPending();
+      if (pending) {
         const local = await browserStore.load();
         const workbook = local ? parseWorkbook(local) : null;
-        if (workbook) {
+        if (workbook && pending !== true && pending.revision !== revisions[scope]) {
+          // Someone saved a newer version since: show theirs, and keep these edits one Undo away.
+          recoveredDraft = workbook;
+          await setPending(false);
+        } else if (workbook) {
           if (scope === "shared") await saveRemote(workbook);
           else {
             await saveRemoteTo(removeSharedFileSheets(workbook, sharedFileSheetIds), "personal");
@@ -507,7 +530,22 @@ export function createTeamStore(
     async loadLocal() {
       return await browserStore.loadLocal() ?? await legacyBrowserStore?.loadLocal() ?? null;
     },
+    async saveDraft(workbook) {
+      draftSeq++;
+      const marker: PendingMarker = { revision: revisions[scope] };
+      // One transaction, so the marker never points at an older copy.
+      await withStore("readwrite", (s) => {
+        s.put(workbook, `workbook:${scopedAccountKey}`);
+        return s.put(marker, pendingKey);
+      }).catch(() => undefined);
+    },
+    takeRecoveredDraft() {
+      const draft = recoveredDraft;
+      recoveredDraft = null;
+      return draft;
+    },
     async save(workbook, overwrite = false) {
+      const seqAtStart = draftSeq;
       await browserStore.save(workbook);
       try {
         if (scope === "shared") {
@@ -520,7 +558,9 @@ export function createTeamStore(
         if (error instanceof RemoteUnavailableError) await setPending(true);
         throw error;
       }
-      await setPending(false);
+      // A newer edit arrived during the upload: it is now based on the revision just saved.
+      if (draftSeq === seqAtStart) await setPending(false);
+      else await setPending({ revision: revisions[scope] });
     },
     async listFiles() {
       if (scope === "shared") {

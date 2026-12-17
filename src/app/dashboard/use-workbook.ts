@@ -69,6 +69,13 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
         // Edits made while loading are kept when they sit on top of the latest shared version.
         const conflict = !!shared && before.past.length > 0 && before.past[0].updatedAt !== shared.updatedAt;
         lastSynced.current = shared;
+        const recovered = store.takeRecoveredDraft?.() ?? null;
+        if (recovered && shared) {
+          setHistory({ past: [recovered], present: shared, future: [] });
+          setLoadError("A teammate saved a newer version while your last changes were still uploading. Showing theirs; press Undo to bring your changes back.");
+          setReady(true);
+          return;
+        }
         setHistory((h) => {
           if (h.past.length === 0) return { past: [], present: shared ?? h.present ?? blank(), future: [] };
           if (!shared || h.past[0].updatedAt === shared.updatedAt) return h;
@@ -106,16 +113,22 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
     };
   }, [store]);
 
-  // Save after changes settle.
+  // Save after changes settle. The browser keeps each edit at once, so a reload before the upload loses nothing.
   const present = history.present;
+  const [uploading, setUploading] = useState(false);
   useEffect(() => {
     if (!present || !ready || present === lastSynced.current) return;
+    void store.saveDraft?.(present);
+    setUploading(true);
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       saveTimer.current = null;
       setSaveState("saving");
       store
         .save(present)
+        .finally(() => {
+          if (historyRef.current.present === present) setUploading(false);
+        })
         .then(() => {
           lastSynced.current = present;
           offlineNoticeShown.current = false;
@@ -188,6 +201,14 @@ export function useWorkbook(accountKey: string, scope: "personal" | "shared" = "
       saveTimer.current = null;
     };
   }, [present, ready, store]);
+
+  // Ask before leaving while an edit is still on its way to MongoDB.
+  useEffect(() => {
+    if (!uploading) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploading]);
 
   const commit = useCallback((next: Workbook, recordHistory = true) => {
     setHistory((h) => {
