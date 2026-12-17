@@ -7,7 +7,7 @@ import { buildCsvContext } from "@/lib/csv-context";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, usedRange } from "@/lib/workbook/model";
 import { OperationError, type RecordedOperation } from "@/lib/workbook/operations";
-import { isDatabaseNotConfigured, type ChatTurn, type WorkbookStore } from "@/lib/workbook/store";
+import { isDatabaseNotConfigured, RemoteUnavailableError, type ChatTurn, type WorkbookStore } from "@/lib/workbook/store";
 import type { Sheet, Workbook } from "@/lib/workbook/types";
 import { gzipJson, prepareImage, readSpreadsheetFile } from "./workbook-io";
 
@@ -87,6 +87,9 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
 };
 
+/** Just past the store's one-minute pause after a failed request, so the retry really reaches the server. */
+const HISTORY_RETRY_MS = 65_000;
+
 function PaperclipIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -123,8 +126,9 @@ export function AssistantPanel({
   const [entries, setEntries] = useState<ChatEntry[]>([]);
   const [input, setInput] = useState("");
   const [error, setError] = useState("");
-  const [historyError, setHistoryError] = useState("");
-  const [historyOffline, setHistoryOffline] = useState(false);
+  // offline: the server was briefly unreachable (retried); unconfigured: no database on this server.
+  const [historyIssue, setHistoryIssue] = useState<{ kind: "offline" | "unconfigured" | "error"; message: string } | null>(null);
+  const [historyRetryTick, setHistoryRetryTick] = useState(0);
   const [failedQuestion, setFailedQuestion] = useState("");
   const [sending, setSending] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
@@ -150,27 +154,30 @@ export function AssistantPanel({
   useEffect(() => {
     if (!chatLoaded.current) return;
     if (historySaveTimer.current) clearTimeout(historySaveTimer.current);
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
     historySaveTimer.current = setTimeout(() => {
-      if (historyOffline) {
-        store
-          .saveLocalChat(toTurns(entries))
-          .catch((error: unknown) => {
-            setHistoryError(error instanceof Error ? error.message : "AI history could not be saved in this browser.");
-          });
-        return;
-      }
+      // saveChat keeps a copy in this browser first, then syncs it to the server.
       store
         .saveChat(toTurns(entries))
-        .then(() => setHistoryError(""))
+        .then(() => setHistoryIssue(null))
         .catch((error: unknown) => {
-          setHistoryOffline(true);
-          setHistoryError(error instanceof Error ? error.message : "AI history could not be saved to MongoDB.");
+          const message = error instanceof Error ? error.message : "AI history could not be saved.";
+          if (isDatabaseNotConfigured(message)) {
+            setHistoryIssue({ kind: "unconfigured", message });
+          } else if (error instanceof RemoteUnavailableError) {
+            // A passing network problem: try again shortly instead of giving up for the visit.
+            setHistoryIssue({ kind: "offline", message });
+            retryTimer = setTimeout(() => setHistoryRetryTick((tick) => tick + 1), HISTORY_RETRY_MS);
+          } else {
+            setHistoryIssue({ kind: "error", message });
+          }
         });
     }, 250);
     return () => {
       if (historySaveTimer.current) clearTimeout(historySaveTimer.current);
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [entries, historyOffline, store]);
+  }, [entries, historyRetryTick, store]);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
@@ -375,13 +382,17 @@ export function AssistantPanel({
       </div>
 
 
-      {historyError && (isDatabaseNotConfigured(historyError) ? (
+      {historyIssue?.kind === "unconfigured" && (
         <p className="chat-offline-note">Chat history is kept in this browser only while the database isn&apos;t connected.</p>
-      ) : (
+      )}
+      {historyIssue?.kind === "offline" && (
+        <p className="chat-offline-note">Chat history is saved in this browser and will sync again when the connection is back.</p>
+      )}
+      {historyIssue?.kind === "error" && (
         <p className="chat-persistence-error" role="alert">
-          Conversation history is not synchronized: {historyError}
+          Conversation history is not synchronized: {historyIssue.message}
         </p>
-      ))}
+      )}
 
       <div className="chat-messages" role="log" aria-live="polite" aria-label="AI chat" ref={logRef}>
         {entries.length === 0 ? (
