@@ -241,3 +241,43 @@ test("sort_range refuses merges that cross the sorted area", () => {
   wb.sheets[0].merges = ["A1:A2"];
   assert.throws(() => run(wb, "sort_range", { keys: [{ column: "Name" }] }), OperationError);
 });
+
+function sortedColumn(rows, column, order, col = 1) {
+  const base = createWorkbook("wb", "s0", "2026-12-15T00:00:00.000Z");
+  const sheet = csvToSheet("Data", rows, "s1");
+  const { workbook } = runOperation({ ...base, sheets: [sheet], activeSheetId: sheet.id }, "sort_range", { keys: [{ column, order }] }, ctx());
+  return rows.map((_row, index) => getCell(workbook.sheets[0], index, col)?.v ?? "");
+}
+
+test("sort_range puts N/A and - after numbers in both directions", () => {
+  const rows = [["Name", "Followers"], ["A", "12K"], ["B", "N/A"], ["C", "1.2M"], ["D", "-"], ["E", "500"], ["F", ""]];
+  const desc = sortedColumn(rows, "Followers", "desc");
+  assert.deepEqual(desc.slice(1, 4), ["1.2M", "12K", 500]);
+  assert.deepEqual(new Set(desc.slice(4, 6)), new Set(["N/A", "-"]));
+  assert.equal(desc[6], "");
+  const asc = sortedColumn(rows, "Followers", "asc");
+  assert.deepEqual(asc.slice(1, 4), [500, "12K", "1.2M"]);
+  assert.equal(asc[6], "");
+});
+
+test("sort_range reads DD/MM/YYYY dates day-first", () => {
+  const rows = [["Name", "Date"], ["A", "05/03/2026"], ["B", "15/03/2026"], ["C", "01/04/2026"], ["D", "28/02/2026"]];
+  assert.deepEqual(sortedColumn(rows, "Date", "asc").slice(1), ["28/02/2026", "05/03/2026", "15/03/2026", "01/04/2026"]);
+});
+
+test("sort_range reads short dates like 5-Mar-26 and Dec'25", () => {
+  const rows = [["Name", "Date"], ["A", "5-Mar-26"], ["B", "15-Mar-26"], ["C", "1-Jan-26"], ["D", "Dec'25"]];
+  assert.deepEqual(sortedColumn(rows, "Date", "asc").slice(1), ["Dec'25", "1-Jan-26", "5-Mar-26", "15-Mar-26"]);
+});
+
+test("sort_range keeps a Total row at the bottom", () => {
+  const rows = [["Name", "Views"], ["A", "100"], ["B", "300"], ["C", "200"], ["Total", "600"]];
+  assert.deepEqual(sortedColumn(rows, "Views", "desc", 0).slice(1), ["B", "C", "A", "Total"]);
+});
+
+test("sort_range ignores leading spaces and sorts ranges by their lower end", () => {
+  const cities = [["Name", "City"], ["A", " delhi"], ["B", "Agra"], ["C", "mumbai"], ["D", "Bangalore"]];
+  assert.deepEqual(sortedColumn(cities, "City", "asc", 0).slice(1), ["B", "D", "A", "C"]);
+  const rates = [["Name", "Rate"], ["A", "₹1,20,000"], ["B", "Rs. 5000"], ["C", "2 Lakh"], ["E", "₹ 45K"], ["F", "10-20K"]];
+  assert.deepEqual(sortedColumn(rates, "Rate", "desc", 0).slice(1), ["C", "A", "E", "F", "B"]);
+});

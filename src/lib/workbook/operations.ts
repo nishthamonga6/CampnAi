@@ -1093,16 +1093,42 @@ const COMPACT_SUFFIX: Record<string, number> = {
   cr: 1e7, crore: 1e7, crores: 1e7,
 };
 
-/**
- * Reads text that people use for numbers in sheets ("12.5K", "1.2M", "₹2 Lakh",
- * "10K+", "4.5%", "1,20,000", "15-01-2026") so sorting compares the amounts,
- * not the characters. Returns the original value when it is plain text.
- */
-export function sortableValue(value: FormulaValue): FormulaValue {
-  if (typeof value === "boolean") return value ? 1 : 0;
-  if (typeof value !== "string") return value;
-  const text = value.trim().replace(/\+$/, "").trim();
-  if (!text) return value;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Date serial (days since 1899-12-30), like spreadsheet dates. */
+function dateSerial(year: number, month: number, day: number): number | null {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const time = Date.UTC(year, month - 1, day);
+  if (new Date(time).getUTCDate() !== day) return null;
+  return Math.round((time - Date.UTC(1899, 11, 30)) / 86_400_000);
+}
+
+function monthNumber(name: string) {
+  const index = MONTHS.indexOf(name.slice(0, 3).toLowerCase());
+  return index < 0 ? 0 : index + 1;
+}
+
+function fullYear(year: number) {
+  return year < 100 ? year + (year < 50 ? 2000 : 1900) : year;
+}
+
+/** Short dates people type that the general date parser leaves as text: "5-Mar-26", "Dec'25", "March 2026". */
+function parseLooseDate(text: string): number | null {
+  let match = /^(\d{1,2})[ \-/]([A-Za-z]{3,9})[ \-/,']*(\d{2}|\d{4})$/.exec(text);
+  if (match) {
+    const month = monthNumber(match[2]);
+    return month ? dateSerial(fullYear(+match[3]), month, +match[1]) : null;
+  }
+  match = /^([A-Za-z]{3,9})\.?[ \-/']*(\d{2}|\d{4})$/.exec(text);
+  if (match) {
+    const month = monthNumber(match[1]);
+    return month ? dateSerial(fullYear(+match[2]), month, 1) : null;
+  }
+  return null;
+}
+
+/** Reads "12.5K", "₹2 Lakh" or "1,20,000" as an amount, or null. */
+function parseAmount(text: string): number | null {
   const plain = parseNumberString(text);
   if (plain !== null) return plain;
   const compact = /^([-+]?)\s*(?:[$€£¥₹]|rs\.?|inr|usd)?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*([a-z]+)\.?$/i.exec(text);
@@ -1111,9 +1137,58 @@ export function sortableValue(value: FormulaValue): FormulaValue {
     const amount = Number(compact[2].replace(/,/g, ""));
     if (factor && Number.isFinite(amount)) return (compact[1] === "-" ? -1 : 1) * amount * factor;
   }
-  const date = parseDateString(text);
+  return null;
+}
+
+/**
+ * The day/month order of slash dates in a column: "DMY" when any date can only
+ * be day-first (15/03/2026), "MDY" when any can only be month-first
+ * (03/15/2026), otherwise day-first, which is how dates are written in India.
+ */
+export function detectDateOrder(values: FormulaValue[]): "DMY" | "MDY" {
+  let dmy = false;
+  let mdy = false;
+  for (const value of values) {
+    if (typeof value !== "string") continue;
+    const match = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\s*$/.exec(value);
+    if (!match) continue;
+    if (+match[1] > 12) dmy = true;
+    if (+match[2] > 12) mdy = true;
+  }
+  return mdy && !dmy ? "MDY" : "DMY";
+}
+
+/**
+ * Reads text that people use for numbers in sheets ("12.5K", "1.2M", "₹2 Lakh",
+ * "10K+", "4.5%", "1,20,000", "10-20K", "15-01-2026", "Dec'25") so sorting
+ * compares the amounts, not the characters. Plain text comes back trimmed.
+ */
+export function sortableValue(value: FormulaValue, dateOrder: "DMY" | "MDY" = "DMY"): FormulaValue {
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value !== "string") return value;
+  const text = value.trim().replace(/\+$/, "").trim();
+  if (!text) return value.trim();
+  const amount = parseAmount(text);
+  if (amount !== null) return amount;
+  const date = parseDateString(text, dateOrder) ?? parseLooseDate(text);
   if (date !== null) return date;
-  return value;
+  // A range such as "10-20K" or "₹5,000 - ₹8,000" sorts by its lower end.
+  const range = /^(.+?)\s*(?:-|–|to)\s*(.+)$/i.exec(text);
+  if (range) {
+    const high = parseAmount(range[2]);
+    let low = parseAmount(range[1]);
+    const suffix = /[a-z]+\.?$/i.exec(range[2].trim())?.[0];
+    if (low !== null && high !== null && suffix && /^[\d.,\s]+$/.test(range[1].trim())) {
+      low = parseAmount(`${range[1].trim()}${suffix}`) ?? low;
+    }
+    if (low !== null && high !== null) return low;
+  }
+  return text;
+}
+
+/** A label that marks a totals row, which stays at the bottom when sorting. */
+function isTotalLabel(value: FormulaValue) {
+  return typeof value === "string" && /^\s*(grand\s+)?(sub\s*)?totals?\s*:?\s*$/i.test(value);
 }
 
 function measureWidth(text: string, style: CellStyle | undefined) {
@@ -1616,6 +1691,18 @@ const HANDLERS: Record<string, Handler> = {
     const range = str(input, "range")
       ? requireRange(sheet, str(input, "range"))
       : { r1: headerRow, c1: used.c1, r2: used.r2, c2: used.c2 };
+    // Keep "Total" rows at the bottom of the data where they are, unless a range was given.
+    if (!str(input, "range")) {
+      const labelCalc = createCalculator(workbook);
+      while (range.r2 > range.r1) {
+        let label: FormulaValue = null;
+        for (let col = range.c1; col <= range.c2 && (label === null || label === ""); col++) {
+          label = computedValue(sheet, range.r2, col, labelCalc);
+        }
+        if (!isTotalLabel(label)) break;
+        range.r2--;
+      }
+    }
     if (range.r1 > range.r2) throw new OperationError(`Sheet "${sheet.name}" has no data rows below the header to sort.`);
     const keys = arr(input, "keys")
       .filter((k): k is Input => !!k && typeof k === "object")
@@ -1662,18 +1749,32 @@ const HANDLERS: Record<string, Handler> = {
         return null;
       }),
     }));
+    // Read each key column once: its date order, comparable values, and whether
+    // it is a number column, in which placeholders such as "N/A" or "-" go last.
+    const columns = keys.map((_key, i) => {
+      const raw = keyed.map((entry) => entry.keys[i]);
+      const dateOrder = detectDateOrder(raw);
+      const values = raw.map((value) => (value === null || value === "" ? null : sortableValue(value, dateOrder)));
+      const filled = values.filter((value) => value !== null && value !== "");
+      const numbers = filled.filter((value) => typeof value === "number").length;
+      return { values, numeric: numbers > 0 && numbers >= filled.length * 0.5 };
+    });
+    const indexOf = new Map(keyed.map((entry, index) => [entry, index]));
+    // 0: a value, 1: a placeholder in a number column, 2: blank. Higher ranks always go last.
+    const rankOf = (value: FormulaValue, numeric: boolean) =>
+      value === null || value === "" ? 2 : numeric && typeof value !== "number" ? 1 : 0;
     keyed.sort((a, b) => {
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
         const av = a.keys[i];
         const bv = b.keys[i];
-        const blankA = av === null || av === "";
-        const blankB = bv === null || bv === "";
-        // Blanks always go last, whichever direction.
-        if (blankA || blankB) {
-          if (blankA !== blankB) return blankA ? 1 : -1;
-          continue;
-        }
+        const sa = columns[i].values[indexOf.get(a)!];
+        const sb = columns[i].values[indexOf.get(b)!];
+        // Blanks, and text placeholders in number columns, go last whichever direction.
+        const rankA = key.customOrder.length ? rankOf(sa, false) : rankOf(sa, columns[i].numeric);
+        const rankB = key.customOrder.length ? rankOf(sb, false) : rankOf(sb, columns[i].numeric);
+        if (rankA !== rankB) return rankA - rankB;
+        if (rankA === 2) continue;
         let cmp = 0;
         if (key.customOrder.length) {
           const rank = (v: FormulaValue) => {
@@ -1682,7 +1783,7 @@ const HANDLERS: Record<string, Handler> = {
           };
           cmp = rank(av) - rank(bv);
         }
-        if (cmp === 0) cmp = compareValues(sortableValue(av), sortableValue(bv));
+        if (cmp === 0) cmp = compareValues(sa, sb);
         if (cmp !== 0) return key.desc ? -cmp : cmp;
       }
       return a.block.start - b.block.start;
