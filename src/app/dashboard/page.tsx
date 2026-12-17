@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getAIConfiguration } from "@/lib/ai-config";
-import { isTeamAccount } from "@/lib/account-auth";
+import { isTeamAccount, teamAccountEmail } from "@/lib/account-auth";
 import { appVersion } from "@/lib/app-version";
 import { getTeamSession } from "@/lib/auth";
 import DashboardClient from "./dashboard-client";
@@ -25,7 +25,7 @@ export default async function DashboardPage() {
   return (
     <>
       <UpdateBanner version={appVersion()} />
-      <DashboardClient email={session.email} aiProvider={aiProvider} isTeamAccount={isTeamAccount(session.email)} />
+      <DashboardClient email={session.email} aiProvider={aiProvider} isTeamAccount={isTeamAccount(session.email)} teamEmail={teamAccountEmail()} />
     </>
   );
 }

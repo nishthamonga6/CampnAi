@@ -57,8 +57,7 @@ export function sharedWorkspaceId() {
   return teamWorkspaceId("campnai:shared:main");
 }
 
-export const TEAM_VIEW_ONLY_MESSAGE =
-  "Team sheets are view-only. Use Publish to team on one of your own files to share it.";
+export const TEAM_VIEW_ONLY_MESSAGE = "You can't change this in the team sheets.";
 
 /** The reply for a member who tries to change the team workspace. */
 export function teamViewOnlyResponse() {
@@ -69,20 +68,18 @@ export function teamViewOnlyResponse() {
  * Picks the workspace for a request from the signed-in email, never from who
  * the request claims to be:
  * - the team login always uses the shared team workspace;
- * - any other account uses its own workspace, or, with ?scope=team, reads the
- *   team workspace. Members cannot write to it: null means "refuse".
+ * - any other account uses its own drafts workspace, or, with ?scope=team, the
+ *   team workspace, which members can also edit (each change is credited to them).
  */
 export async function workspaceIdForRequest(
   db: Db,
   email: string,
   url: string,
-  access: "read" | "write",
+  // Kept for callers; members may now read and edit the team sheets.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _access: "read" | "write",
 ): Promise<string | null> {
-  if (!isTeamAccount(email)) {
-    if (new URL(url).searchParams.get("scope") !== "team") return teamWorkspaceId(email);
-    if (access === "write") return null;
-    return teamWorkspaceIdSeeded(db);
-  }
+  if (!isTeamAccount(email) && new URL(url).searchParams.get("scope") !== "team") return teamWorkspaceId(email);
   return teamWorkspaceIdSeeded(db);
 }
 

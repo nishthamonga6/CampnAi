@@ -218,6 +218,8 @@ export type WorkbookFileRecord = {
   firstPublishedAt?: string;
   /** On a member's draft: when it last went live. */
   liveAt?: string;
+  /** Who added the file, set by the server. */
+  uploadedBy?: string;
 };
 
 export const DEFAULT_COL_WIDTH = 110;

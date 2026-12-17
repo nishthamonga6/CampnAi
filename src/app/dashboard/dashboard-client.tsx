@@ -7,7 +7,6 @@ import { parseA1, rangeToA1 } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
 import { findImportDuplicates, hashFileContent, type PendingImport } from "@/lib/workbook/import-duplicates";
-import { OperationError } from "@/lib/workbook/operations";
 import { downloadOriginalFile, uploadOriginalFile } from "@/lib/workbook/store";
 import type { Workbook, WorkbookFileRecord } from "@/lib/workbook/types";
 import { AssistantPanel } from "./assistant-panel";
@@ -27,13 +26,16 @@ export default function DashboardClient({
   email,
   aiProvider,
   isTeamAccount,
+  teamEmail,
 }: {
   email: string;
   aiProvider: AIProvider;
   isTeamAccount: boolean;
+  /** The shared team login, shown as "Team account". */
+  teamEmail: string;
 }) {
-  // The team login edits the team sheets. Members see the live team sheets
-  // (view-only) and their own drafts, which they put live with Go live.
+  // Everyone edits the team sheets (each change is credited to its author).
+  // Members also have private drafts, which they put on the team sheets with Go live.
   const workspaceMode = "shared" as const;
   // `opened` changes on every switch, so reopening the same view reloads it (e.g. after Go live).
   const [target, setTarget] = useState<{ view: "team" | "drafts"; fileId?: string; opened: number }>({ view: "team", opened: 0 });
@@ -46,6 +48,7 @@ export default function DashboardClient({
       workspaceMode={workspaceMode}
       isTeamAccount={isTeamAccount}
       teamView={teamView}
+      teamEmail={teamEmail}
       openFileId={target.fileId}
       onOpen={isTeamAccount ? undefined : (view, fileId) => setTarget((current) => ({ view, fileId, opened: current.opened + 1 }))}
     />
@@ -58,6 +61,7 @@ function DashboardWorkspace({
   workspaceMode,
   isTeamAccount,
   teamView,
+  teamEmail,
   openFileId,
   onOpen,
 }: {
@@ -65,8 +69,9 @@ function DashboardWorkspace({
   aiProvider: AIProvider;
   workspaceMode: "shared" | "personal";
   isTeamAccount: boolean;
-  /** A member looking at the live team sheets: everything is view-only. */
+  /** A member working in the team sheets (rather than their own drafts). */
   teamView: boolean;
+  teamEmail: string;
   /** A file to open once this view has loaded. */
   openFileId?: string;
   /** Members only: switch between the team sheets and their drafts. */
@@ -257,7 +262,7 @@ function DashboardWorkspace({
     setFiles((current) => [record, ...current.filter((item) => item.id !== record.id)].slice(0, 200));
     setFileError("");
     try {
-      await uploadOriginalFile(file, record.id, workspaceMode);
+      await uploadOriginalFile(file, record.id, teamView ? "team" : workspaceMode);
       setFiles((current) => current.map((item) => item.id === record.id ? { ...item, contentStored: true } : item));
       setNotice(
         `Saved ${file.name}, its original file contents, and its sheet data to the ${isTeamAccount ? "team" : "your"} workspace.${notes.length ? ` ${notes.join(" ")}` : ""}`,
@@ -459,10 +464,6 @@ function DashboardWorkspace({
 
   /** Rebuilds the sheets of a listed file from its saved original when they are missing from the workbook. */
   async function restoreFile(file: WorkbookFileRecord) {
-    if (teamView) {
-      setNotice(`${file.name} has no sheets in the team workbook. Ask the team account to restore it.`);
-      return;
-    }
     if (!workbook) {
       setNotice("The workbook is still loading.");
       return;
@@ -470,7 +471,7 @@ function DashboardWorkspace({
     setIsLoading(true);
     setNotice(`Restoring ${file.name} from your saved files…`);
     try {
-      const fileScope = file.workspaceScope ?? workspaceMode;
+      const fileScope = teamView ? "team" : file.workspaceScope ?? workspaceMode;
       const blob = await downloadOriginalFile(file.id, fileScope);
       const sheets = await readSpreadsheetFile(new File([blob], file.name, { type: blob.type }));
       // Reuse the ids in the file record so the listing points at the restored sheets.
@@ -517,12 +518,6 @@ function DashboardWorkspace({
   }
 
   const committed = book.committed;
-  // Team sheets are view-only for members: the AI can read and analyse them, but its edits are refused.
-  const refuseTeamEdit = useCallback((): never => {
-    throw new OperationError(
-      "Team sheets are view-only. Switch to My workspace to edit your own sheets, or ask the team account to make this change",
-    );
-  }, []);
   const exportFile = useCallback(
     async (format: "xlsx" | "csv", targetSheetId?: string) => {
       if (!committed) return;
@@ -662,9 +657,16 @@ function DashboardWorkspace({
     }
   }
 
+  /** Members in the team sheets may delete only files they added. */
+  function isOwnFile(file: WorkbookFileRecord) {
+    const owner = file.uploadedBy ?? file.publishedBy;
+    return !!owner && owner.toLowerCase() === email.toLowerCase();
+  }
+
   /** One file in the sidebar. Files in the list this view doesn't show open by switching views. */
   function renderFileRow(file: WorkbookFileRecord, current: boolean, list: "team" | "drafts") {
-    const author = authorLabel(file);
+    // Drafts are all the member's own, so only team files name who added them.
+    const author = list === "team" ? authorLabel(file, teamEmail) : "";
     const isDraft = list === "drafts";
     return (
       <div className="sidebar-file-entry" key={file.id}>
@@ -672,7 +674,7 @@ function DashboardWorkspace({
           <button
             className={`sidebar-file-button${current && file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
             type="button"
-            title={author ? `${file.name} — ${author}${file.publishedAt ? `, ${fullTime(file.publishedAt)}` : ""}` : file.name}
+            title={author ? `${file.name} — ${author}${file.publishedAt ?? file.uploadedAt ? `, ${fullTime(file.publishedAt ?? file.uploadedAt)}` : ""}` : file.name}
             onClick={() => (current ? selectFile(file) : onOpen?.(list, file.id))}
           >
             <FileIcon />
@@ -698,7 +700,7 @@ function DashboardWorkspace({
               <DownloadIcon />
             </button>
           )}
-          {current && !teamView && (
+          {current && (!teamView || isOwnFile(file)) && (
             <button
               className="sidebar-file-delete"
               type="button"
@@ -778,7 +780,13 @@ function DashboardWorkspace({
               <div className="sidebar-file-list">
                 {(teamView ? files : otherFiles).length
                   ? (teamView ? files : otherFiles).map((file) => renderFileRow(file, teamView, "team"))
-                  : <p className="sidebar-files-empty">Nothing is live yet.</p>}
+                  : <p className="sidebar-files-empty">No team files yet.</p>}
+                {teamView && (
+                  <button type="button" className="sidebar-upload-button" onClick={() => fileInput.current?.click()}>
+                    <UploadIcon />
+                    Upload to team sheets
+                  </button>
+                )}
               </div>
             </section>
             <section className="sidebar-files">
@@ -797,7 +805,7 @@ function DashboardWorkspace({
                   onClick={() => (teamView ? onOpen?.("drafts") : fileInput.current?.click())}
                 >
                   <UploadIcon />
-                  {teamView ? "Add or update data" : "Upload a file"}
+                  {teamView ? "Open my drafts" : "Upload a draft"}
                 </button>
               </div>
             </section>
@@ -835,15 +843,13 @@ function DashboardWorkspace({
           <div className="dashboard-heading">
             <div>
               <p className="dashboard-eyebrow">
-                {isTeamAccount ? "TEAM SHEETS" : teamView ? "TEAM SHEETS · VIEW ONLY" : "MY DRAFTS · ONLY YOU SEE THESE"}
+                {isTeamAccount || teamView ? "TEAM SHEETS" : "MY DRAFTS · ONLY YOU SEE THESE"}
               </p>
               <h1>Upload &amp; Search</h1>
               <p className="dashboard-subtitle">
-                {isTeamAccount
-                  ? "Everyone with a @campnai.com account can view these sheets. Files members put live show who added or updated them."
-                  : teamView
-                    ? "The live team sheets. To add or update data, use Add or update data, then press Go live."
-                    : "Upload or edit here, then press Go live on a file to put it on the team sheets. The team sees who added or updated it."}
+                {isTeamAccount || teamView
+                  ? "Shared with everyone at CampnAi. Changes save for the whole team, and each sheet shows who last edited it."
+                  : "Private drafts. Press Go live on a file to put it on the team sheets."}
               </p>
             </div>
             <button type="button" className="browse-button automator-jump" onClick={() => setAiDockOpen(true)}>
@@ -877,7 +883,7 @@ function DashboardWorkspace({
             </div>
           </div>
 
-          {!teamView && <section className="workspace-card upload-card" aria-labelledby="upload-title">
+          <section className="workspace-card upload-card" aria-labelledby="upload-title">
             <div className="section-heading">
               <div>
                 <h2 id="upload-title">Your CampnAi data here</h2>
@@ -942,11 +948,11 @@ function DashboardWorkspace({
             </form>
             <p className="privacy-note">
               <LockIcon />
-              {isTeamAccount
-                ? "Files here appear on every @campnai.com account's Team sheets view. The AI assistant receives workbook context only when you ask."
+              {isTeamAccount || teamView
+                ? "Files uploaded here are shared with everyone at CampnAi and show who added them. The AI assistant receives workbook context only when you ask."
                 : "Your drafts stay private until you press Go live. The AI assistant receives workbook context only when you ask."}
             </p>
-          </section>}
+          </section>
 
           {shownNotice && (
             <p className="workspace-notice" role="status" aria-live="polite">
@@ -1070,7 +1076,7 @@ function DashboardWorkspace({
                     sheet={sheet}
                     preview={book.preview}
                     saveState={book.saveState}
-                    locked={aiBusy || teamView}
+                    locked={aiBusy}
                     canUndo={book.canUndo}
                     canRedo={book.canRedo}
                     selection={selection}
@@ -1119,7 +1125,7 @@ function DashboardWorkspace({
             previewPending={!!book.preview}
             store={book.store}
             onSendingChange={setAiBusy}
-            applyConfirmed={teamView ? refuseTeamEdit : book.applyConfirmed}
+            applyConfirmed={book.applyConfirmed}
             undo={book.undo}
             exportFile={exportFile}
             icons={{ sparkle: <SparkleIcon />, send: <SendIcon />, lock: <LockIcon /> }}
@@ -1137,10 +1143,15 @@ function DashboardWorkspace({
 }
 
 /** "Added by asha · 2h ago" or "Updated by asha · 5m ago" for files put live by a member. */
-function authorLabel(file: WorkbookFileRecord) {
-  if (!file.publishedBy) return "";
-  const updated = !!file.firstPublishedAt && !!file.publishedAt && file.firstPublishedAt !== file.publishedAt;
-  return `${updated ? "Updated" : "Added"} by ${personName(file.publishedBy)}`;
+function authorLabel(file: WorkbookFileRecord, teamEmail: string) {
+  if (file.publishedBy) {
+    const updated = !!file.firstPublishedAt && !!file.publishedAt && file.firstPublishedAt !== file.publishedAt;
+    return `${updated ? "Updated" : "Added"} by ${personName(file.publishedBy)}`;
+  }
+  if (file.uploadedBy && file.workspaceScope !== "personal") {
+    return `Added by ${personName(file.uploadedBy, { team: file.uploadedBy.toLowerCase() === teamEmail })}`;
+  }
+  return "";
 }
 
 function BrandMark() {

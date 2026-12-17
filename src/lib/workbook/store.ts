@@ -189,11 +189,11 @@ function isUnavailable(error: unknown) {
   return error instanceof TypeError || (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError"));
 }
 
-export async function uploadOriginalFile(file: File, fileId: string, scope: "personal" | "shared" = "personal"): Promise<void> {
+export async function uploadOriginalFile(file: File, fileId: string, scope: "personal" | "shared" | "team" = "personal"): Promise<void> {
   const chunkSize = 1024 * 1024;
   const total = Math.ceil(file.size / chunkSize);
   for (let index = 0; index < total; index++) {
-    const response = await fetch(`/api/csv-files/content${scope === "shared" ? "?scope=shared" : ""}`, {
+    const response = await fetch(`/api/csv-files/content${scope === "shared" ? "?scope=shared" : scope === "team" ? "?scope=team" : ""}`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/octet-stream",
@@ -222,7 +222,7 @@ export function createTeamStore(
   scope: "personal" | "shared" = "personal",
   options: { teamView?: boolean } = {},
 ): WorkbookStore {
-  // teamView: a member reading the team workspace (view-only, never migrates browser data into it).
+  // teamView: a member working in the team workspace (never migrates browser data into it).
   const teamView = options.teamView === true;
   const scopedAccountKey = teamView ? `${accountKey}:team` : `${accountKey}:${scope}`;
   const browserStore = createBrowserStore(scopedAccountKey);

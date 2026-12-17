@@ -6,10 +6,12 @@ import {
   logMongoError,
   MongoConfigurationError,
   teamViewOnlyResponse,
+  teamWorkspaceId,
   workspaceIdForRequest,
   type TeamWorkspaceDocument,
 } from "@/lib/mongodb";
 import type { WorkbookFileRecord } from "@/lib/workbook/types";
+import { isTeamAccount } from "@/lib/account-auth";
 
 export const runtime = "nodejs";
 
@@ -87,8 +89,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "The CSV file record is invalid." }, { status: 400 });
   }
 
+  // Who added a file is set here from the session, never taken from the request.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { publishedBy, publishedAt, firstPublishedAt, liveAt, uploadedBy, ...fileFields } = fileValue;
   const file: WorkbookFileRecord = {
-    ...fileValue,
+    ...fileFields,
+    uploadedBy: session.email,
     name: fileValue.name.trim(),
     sheetIds: [...new Set(fileValue.sheetIds)],
     uploadedAt: new Date().toISOString(),
@@ -144,6 +150,20 @@ export async function DELETE(request: Request) {
     const db = await getMongoDb();
     const workspaceId = await workspaceIdForRequest(db, session.email, request.url, "write");
     if (!workspaceId) return teamViewOnlyResponse();
+    // Members can remove only the team files they added themselves.
+    if (!isTeamAccount(session.email) && workspaceId !== teamWorkspaceId(session.email)) {
+      const workspace = await db
+        .collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION)
+        .findOne({ _id: workspaceId }, { projection: { files: 1 } });
+      const target = workspace?.files?.find((item) => item.id === fileId);
+      const owner = target?.uploadedBy ?? target?.publishedBy;
+      if (target && owner?.toLowerCase() !== session.email.toLowerCase()) {
+        return NextResponse.json(
+          { error: "Only the person who added this file, or the team account, can delete it." },
+          { status: 403 },
+        );
+      }
+    }
     await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).updateOne(
       { _id: workspaceId },
       { $pull: { files: { id: fileId } }, $set: { updatedAt: new Date() } },
