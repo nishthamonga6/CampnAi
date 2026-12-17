@@ -35,18 +35,19 @@ export default function DashboardClient({
   // The team login edits the team sheets. Members see the live team sheets
   // (view-only) and their own drafts, which they put live with Go live.
   const workspaceMode = "shared" as const;
-  const [target, setTarget] = useState<{ view: "team" | "drafts"; fileId?: string }>({ view: "team" });
+  // `opened` changes on every switch, so reopening the same view reloads it (e.g. after Go live).
+  const [target, setTarget] = useState<{ view: "team" | "drafts"; fileId?: string; opened: number }>({ view: "team", opened: 0 });
   const teamView = !isTeamAccount && target.view === "team";
   return (
     <DashboardWorkspace
-      key={`${email.toLowerCase()}:${workspaceMode}:${teamView ? "team" : "mine"}`}
+      key={`${email.toLowerCase()}:${workspaceMode}:${teamView ? "team" : "mine"}:${target.opened}`}
       email={email}
       aiProvider={aiProvider}
       workspaceMode={workspaceMode}
       isTeamAccount={isTeamAccount}
       teamView={teamView}
       openFileId={target.fileId}
-      onOpen={isTeamAccount ? undefined : (view, fileId) => setTarget({ view, fileId })}
+      onOpen={isTeamAccount ? undefined : (view, fileId) => setTarget((current) => ({ view, fileId, opened: current.opened + 1 }))}
     />
   );
 }
@@ -413,7 +414,7 @@ function DashboardWorkspace({
 
   /** Puts one of this member's drafts on the team sheets; going live again updates the team copy. */
   async function publishFile(file: WorkbookFileRecord) {
-    if (book.saveState === "saving" || book.saveState === "local" || book.saveState === "error") {
+    if (!teamView && (book.saveState === "saving" || book.saveState === "local" || book.saveState === "error")) {
       setNotice("Wait until your latest changes are saved, then press Go live again.");
       return;
     }
@@ -429,8 +430,18 @@ function DashboardWorkspace({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fileId: file.id }),
       });
-      const result = (await response.json().catch(() => ({}))) as { error?: string; liveAt?: string; updated?: boolean };
+      const result = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        liveAt?: string;
+        updated?: boolean;
+        file?: { id?: string };
+      };
       if (!response.ok) throw new Error(result.error ?? "Could not put the file live.");
+      if (teamView) {
+        // Reload the team sheets so the new or updated file shows, and open it.
+        onOpen?.("team", result.file?.id);
+        return;
+      }
       const liveAt = result.liveAt ?? new Date().toISOString();
       setFiles((current) => current.map((item) => (item.id === file.id ? { ...item, liveAt } : item)));
       setOtherFilesTick((tick) => tick + 1);
@@ -700,7 +711,7 @@ function DashboardWorkspace({
             </button>
           )}
         </div>
-        {current && isDraft && (
+        {isDraft && (
           <div className="sidebar-file-actions">
             <button
               className="go-live-button"
