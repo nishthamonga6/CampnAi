@@ -31,12 +31,10 @@ export default function DashboardClient({
   aiProvider: AIProvider;
   isTeamAccount: boolean;
 }) {
-  // The server picks the workspace from the signed-in email: the team login gets
-  // the shared team workspace, every other account its own. Members can also
-  // open the team workspace view-only.
+  // The team login edits the shared team workspace; every other account sees
+  // only the team sheets, view-only.
   const workspaceMode = "shared" as const;
-  const [view, setView] = useState<"mine" | "team">("mine");
-  const teamView = !isTeamAccount && view === "team";
+  const teamView = !isTeamAccount;
   return (
     <DashboardWorkspace
       key={`${email.toLowerCase()}:${workspaceMode}:${teamView ? "team" : "mine"}`}
@@ -45,7 +43,6 @@ export default function DashboardClient({
       workspaceMode={workspaceMode}
       isTeamAccount={isTeamAccount}
       teamView={teamView}
-      onViewChange={isTeamAccount ? undefined : setView}
     />
   );
 }
@@ -56,7 +53,6 @@ function DashboardWorkspace({
   workspaceMode,
   isTeamAccount,
   teamView,
-  onViewChange,
 }: {
   email: string;
   aiProvider: AIProvider;
@@ -64,7 +60,6 @@ function DashboardWorkspace({
   isTeamAccount: boolean;
   /** A member looking at the team workspace: everything is view-only. */
   teamView: boolean;
-  onViewChange?: (view: "mine" | "team") => void;
 }) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -697,16 +692,6 @@ function DashboardWorkspace({
             <span aria-hidden="true">/</span>
             <strong>{isTeamAccount ? "Team workspace" : teamView ? "Team sheets" : "My workspace"}</strong>
           </div>
-          {onViewChange && (
-            <div className="workspace-switch" role="group" aria-label="Choose workspace">
-              <button type="button" aria-pressed={!teamView} onClick={() => onViewChange("mine")}>
-                My workspace
-              </button>
-              <button type="button" aria-pressed={teamView} onClick={() => onViewChange("team")}>
-                Team sheets
-              </button>
-            </div>
-          )}
           <div className="secure-badge">
             <LockIcon />
             <span>
