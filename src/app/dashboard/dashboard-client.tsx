@@ -7,6 +7,7 @@ import { parseA1, rangeToA1 } from "@/lib/workbook/address";
 import { buildSheetView } from "@/lib/workbook/display";
 import { detectHeaderRow, findSheet, usedRange } from "@/lib/workbook/model";
 import { findImportDuplicates, hashFileContent, type PendingImport } from "@/lib/workbook/import-duplicates";
+import { OperationError } from "@/lib/workbook/operations";
 import { downloadOriginalFile, uploadOriginalFile } from "@/lib/workbook/store";
 import type { Workbook, WorkbookFileRecord } from "@/lib/workbook/types";
 import { AssistantPanel } from "./assistant-panel";
@@ -435,6 +436,12 @@ function DashboardWorkspace({
   }
 
   const committed = book.committed;
+  // Team sheets are view-only for members: the AI can read and analyse them, but its edits are refused.
+  const refuseTeamEdit = useCallback((): never => {
+    throw new OperationError(
+      "Team sheets are view-only. Switch to My workspace to edit your own sheets, or ask the team account to make this change",
+    );
+  }, []);
   const exportFile = useCallback(
     async (format: "xlsx" | "csv", targetSheetId?: string) => {
       if (!committed) return;
@@ -722,7 +729,7 @@ function DashboardWorkspace({
                     : "Your uploads and changes are private. Use the publish button next to a file to share it on the team sheets."}
               </p>
             </div>
-            {!teamView && <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>}
+            <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>
           </div>
 
           <div className="stats-grid" aria-label="CSV summary">
@@ -930,7 +937,7 @@ function DashboardWorkspace({
                 )}
               </section>
 
-              {committed && !teamView && (
+              {committed && (
                 <div id="ai-automator">
                   <AssistantPanel
                     aiProvider={aiProvider}
@@ -940,7 +947,7 @@ function DashboardWorkspace({
                     previewPending={!!book.preview}
                     store={book.store}
                     onSendingChange={setAiBusy}
-                    applyConfirmed={book.applyConfirmed}
+                    applyConfirmed={teamView ? refuseTeamEdit : book.applyConfirmed}
                     undo={book.undo}
                     exportFile={exportFile}
                     icons={{ sparkle: <SparkleIcon />, send: <SendIcon />, lock: <LockIcon /> }}
