@@ -3011,13 +3011,24 @@ h1 {
 }
 
 /* The "Open AI Automator" button is only needed when the dock is hidden. */
-@media (min-width: 1181px) {
+@media (min-width: 1024px) {
   .automator-jump {
     display: none;
   }
 }
 
-@media (max-width: 1180px) {
+/* Mid-size laptops: keep the AI visible, a little narrower. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .ai-dock {
+    width: 340px;
+  }
+
+  .has-ai-dock .dashboard-main {
+    margin-right: 340px;
+  }
+}
+
+@media (max-width: 1023px) {
   .has-ai-dock .dashboard-main {
     margin-right: 0;
   }
