@@ -38,6 +38,26 @@ function compressedJsonResponse(value: unknown, status = 200) {
   });
 }
 
+/**
+ * Sends the saved workbook without re-reading it cell by cell: it was checked
+ * when it was saved, and the browser checks it again on arrival. Same reply
+ * shape as compressedJsonResponse, so open tabs on older versions keep working.
+ */
+function storedWorkbookResponse(document: TeamWorkspaceDocument | null) {
+  const revision = document?.revision ?? 0;
+  const json = document?.workbookGzip
+    ? gunzipSync(document.workbookGzip.value(), { maxOutputLength: MAX_JSON_BYTES }).toString("utf8")
+    : "null";
+  const body = gzipSync(Buffer.from(`{"workbook":${json},"revision":${JSON.stringify(revision)}}`), { level: 1 });
+  return new NextResponse(body, {
+    headers: {
+      "Cache-Control": "no-store, no-transform",
+      "Content-Type": "application/octet-stream",
+      "X-Body-Encoding": "gzip",
+    },
+  });
+}
+
 async function workbookConflictResponse(db: Db, workspaceId: string) {
   const document = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId });
   const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
@@ -115,8 +135,7 @@ export async function GET(request: Request) {
     const workspaceId = await workspaceIdForRequest(db, session.email, request.url, "read");
     if (!workspaceId) return teamViewOnlyResponse();
     const document = await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId });
-    const workbook = document?.workbookGzip ? await readStoredWorkbook(document) : null;
-    return compressedJsonResponse({ workbook, revision: document?.revision ?? 0 });
+    return storedWorkbookResponse(document);
   } catch (error) {
     return databaseErrorResponse(error, "load");
   }
