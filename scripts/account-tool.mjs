@@ -4,6 +4,7 @@
 //
 //   npm run account -- check someone@campnai.com
 //   npm run account -- set-password someone@campnai.com
+//   npm run account -- delete-all-members
 //
 // Reads MONGODB_URI (and MONGODB_DB, default "campnai") from the environment
 // or from .env.local. Use the same values as the live site in Vercel.
@@ -75,11 +76,45 @@ function askHidden(question) {
   });
 }
 
+function askLine(question) {
+  return new Promise((resolve) => {
+    process.stdout.write(question);
+    process.stdin.resume();
+    process.stdin.setEncoding("utf8");
+    process.stdin.once("data", (chunk) => {
+      process.stdin.pause();
+      resolve(String(chunk).trim());
+    });
+  });
+}
+
+/** Deletes every personal account so everyone signs up again. The team login is not stored here and is kept. */
+async function deleteAllMembers(accounts, dbName) {
+  const team = (process.env.CAMPNAI_TEAM_EMAIL ?? "").trim().toLowerCase();
+  const filter = team ? { _id: { $ne: team } } : {};
+  const count = await accounts.countDocuments(filter);
+  if (!count) {
+    console.log(`There are no personal accounts in ${dbName}. Nothing to delete.`);
+    return;
+  }
+  console.log(`This permanently deletes ${count} personal account${count === 1 ? "" : "s"} in ${dbName}.`);
+  console.log("Everyone will need to sign up again. The team login and all sheets are kept.");
+  if ((await askLine('Type DELETE to continue: ')) !== "DELETE") {
+    console.log("Nothing was deleted.");
+    return;
+  }
+  const result = await accounts.deleteMany(filter);
+  console.log(`Deleted ${result.deletedCount} account${result.deletedCount === 1 ? "" : "s"}.`);
+}
+
 async function main() {
   const [command, rawEmail] = process.argv.slice(2);
   const email = (rawEmail ?? "").trim().toLowerCase();
-  if (!["check", "set-password"].includes(command) || !/^[^\s@]+@campnai\.com$/.test(email)) {
-    console.log("Usage:\n  npm run account -- check you@campnai.com\n  npm run account -- set-password you@campnai.com");
+  const needsEmail = command === "check" || command === "set-password";
+  if (!(needsEmail || command === "delete-all-members") || (needsEmail && !/^[^\s@]+@campnai\.com$/.test(email))) {
+    console.log(
+      "Usage:\n  npm run account -- check you@campnai.com\n  npm run account -- set-password you@campnai.com\n  npm run account -- delete-all-members",
+    );
     process.exit(1);
   }
 
@@ -95,6 +130,7 @@ async function main() {
   try {
     await client.connect();
     const accounts = client.db(dbName).collection("accounts");
+    if (command === "delete-all-members") return await deleteAllMembers(accounts, dbName);
     const account = await accounts.findOne({ _id: email });
     console.log(`Database: ${dbName}`);
 

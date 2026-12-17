@@ -5,6 +5,7 @@ import {
   isTeamAccount,
   MIN_ACCOUNT_PASSWORD_LENGTH,
   normalizeAccountEmail,
+  verifyAccountPassword,
   type AccountDocument,
 } from "@/lib/account-auth";
 import { createTeamSession } from "@/lib/auth";
@@ -54,7 +55,16 @@ export async function POST(request: Request) {
       });
     } catch (error) {
       if ((error as { code?: unknown })?.code === 11000) {
-        return fail("An account with this email already exists. Use Sign in instead.", 409);
+        // Signing up again with the same email and password just signs in.
+        const existing = await accounts.findOne({ _id: normalizedEmail });
+        if (existing && await verifyAccountPassword(password, existing.passwordSalt, existing.passwordHash)) {
+          await createTeamSession(normalizedEmail);
+          return NextResponse.json({ ok: true });
+        }
+        return fail(
+          "An account with this email already exists, with a different password. Use Sign in, or Forgot password? to set a new one.",
+          409,
+        );
       }
       throw error;
     }

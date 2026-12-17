@@ -334,7 +334,7 @@ export default function Home() {
           </>)}
 
           <p className="terms">
-            The team login opens the shared team workspace. Accounts you create get their own private workspace.
+            The team login manages the team sheets. Accounts you create can view them.
           </p>
         </section>
       </main>
