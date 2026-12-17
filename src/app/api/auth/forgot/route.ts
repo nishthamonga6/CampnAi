@@ -8,6 +8,7 @@ import {
   isResetEmailConfigured,
   RESET_CODE_LIFETIME_MS,
   RESET_RESEND_AFTER_MS,
+  ResetEmailError,
   sendResetCodeEmail,
 } from "@/lib/password-reset";
 
@@ -50,11 +51,19 @@ export async function POST(request: Request) {
         },
       },
     );
-    await sendResetCodeEmail(email, code);
+    try {
+      await sendResetCodeEmail(email, code);
+    } catch (error) {
+      // Nothing was sent, so forget this code: the person can try again straight away.
+      await accounts
+        .updateOne({ _id: email }, { $unset: { resetCodeHash: "", resetExpiresAt: "", resetSentAt: "", resetAttempts: "" } })
+        .catch(() => undefined);
+      throw error;
+    }
     return NextResponse.json({ ok: true, message: SENT });
   } catch (error) {
     if (error instanceof EmailNotConfiguredError) return fail(error.message, 503);
-    if (error instanceof Error && error.message.startsWith("The reset email")) return fail(error.message, 502);
+    if (error instanceof ResetEmailError) return fail(error.message, 502);
     if (!(error instanceof MongoConfigurationError)) logMongoError("api/auth/forgot", error);
     return fail(describeMongoError(error) ?? "Could not send the reset code. Try again shortly.", 503);
   }

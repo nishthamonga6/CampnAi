@@ -52,7 +52,35 @@ export async function sendResetCodeEmail(email: string, code: string) {
     cache: "no-store",
   });
   if (!response.ok) {
-    console.error("[auth/forgot] email provider rejected the request", { status: response.status });
-    throw new Error("The reset email could not be sent. Try again in a few minutes.");
+    const failure = (await response.json().catch(() => ({}))) as { message?: unknown; name?: unknown };
+    const reason = typeof failure.message === "string" ? failure.message : "";
+    console.error("[auth/forgot] email provider rejected the request", { status: response.status, name: failure.name, reason });
+    throw new ResetEmailError(explainEmailFailure(response.status, reason));
   }
+}
+
+/** The email provider refused a reset email; the message says what to fix. */
+export class ResetEmailError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ResetEmailError";
+  }
+}
+
+function explainEmailFailure(status: number, reason: string) {
+  if (/domain is not verified/i.test(reason)) {
+    const domain = /The (\S+) domain is not verified/i.exec(reason)?.[1] ?? "the sender";
+    return `Reset emails can't be sent yet: ${domain} isn't verified in Resend. Ask the CampnAi admin to verify it at resend.com/domains.`;
+  }
+  if (/only send testing emails to your own email/i.test(reason)) {
+    return "Reset emails can't be sent yet: Resend's test sender only delivers to the Resend account owner. Ask the CampnAi admin to verify the campnai.com domain in Resend.";
+  }
+  if (status === 401 || status === 403) {
+    return "Reset emails can't be sent: the Resend API key was refused. Ask the CampnAi admin to check RESEND_API_KEY.";
+  }
+  if (status === 422 && /from/i.test(reason)) {
+    return "Reset emails can't be sent: CAMPNAI_EMAIL_FROM is not a valid sender. Use the form: CampnAi <no-reply@campnai.com>.";
+  }
+  if (status === 429) return "Too many emails were sent just now. Try again in a minute.";
+  return "The reset email could not be sent. Try again in a few minutes.";
 }
