@@ -1,6 +1,6 @@
 "use client";
 
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { buildCsvContext } from "@/lib/csv-context";
@@ -57,6 +57,35 @@ function historyFor(entries: ChatEntry[]) {
   }
   return pairs.slice(-6);
 }
+
+/**
+ * Tables scroll sideways in their own box, and each cell's text is capped at a
+ * readable width so short values stay on one line and long notes wrap neatly.
+ */
+// react-markdown passes its syntax-tree node as a prop; it must not reach the DOM.
+function withoutNode<T extends { node?: unknown }>(props: T): Omit<T, "node"> {
+  const rest = { ...props };
+  delete rest.node;
+  return rest;
+}
+
+const MARKDOWN_COMPONENTS: Components = {
+  table: (props) => (
+    <div className="chat-table-scroll">
+      <table {...withoutNode(props)} />
+    </div>
+  ),
+  th: ({ children, ...props }) => (
+    <th {...withoutNode(props)}>
+      <span className="chat-cell">{children}</span>
+    </th>
+  ),
+  td: ({ children, ...props }) => (
+    <td {...withoutNode(props)}>
+      <span className="chat-cell">{children}</span>
+    </td>
+  ),
+};
 
 export function AssistantPanel({
   aiProvider,
@@ -360,7 +389,7 @@ export function AssistantPanel({
                 <>
                   {entry.content && (
                     <div className="chat-markdown">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{entry.content}</ReactMarkdown>
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>{entry.content}</ReactMarkdown>
                     </div>
                   )}
                   {!!entry.changes?.length && (

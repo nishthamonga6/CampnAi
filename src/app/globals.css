@@ -1581,23 +1581,69 @@ h1 {
   padding-left: 20px;
 }
 
-.chat-markdown table {
-  display: block;
-  width: 100%;
+/* Tables scroll sideways in their own box instead of squeezing columns
+   until words break letter by letter. */
+.chat-markdown .chat-table-scroll {
+  max-width: 100%;
+  margin: 8px 0;
   overflow-x: auto;
+  border: 1px solid #e1e7f0;
+  border-radius: 8px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chat-markdown table {
+  margin: 0;
   border-collapse: collapse;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-markdown th,
 .chat-markdown td {
-  padding: 6px 8px;
-  border: 1px solid #e1e7f0;
+  padding: 6px 10px;
+  border-right: 1px solid #e8edf4;
+  border-bottom: 1px solid #e8edf4;
+  overflow-wrap: normal;
+  word-break: normal;
   text-align: left;
   vertical-align: top;
 }
 
+.chat-markdown tr > :last-child {
+  border-right: 0;
+}
+
+.chat-markdown tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+/* Cells grow to fit short values on one line, and wrap long text at a readable width. */
+.chat-markdown .chat-cell {
+  display: block;
+  min-width: 48px;
+  max-width: 240px;
+  width: max-content;
+  overflow-wrap: break-word;
+}
+
 .chat-markdown th {
+  color: #344156;
   background: #f3f6fb;
+  font-weight: 650;
+}
+
+.chat-markdown tbody tr:nth-child(even) td {
+  background: #fafbfd;
+}
+
+.chat-markdown td[align="right"],
+.chat-markdown th[align="right"] {
+  text-align: right;
+}
+
+.chat-markdown [align="right"] .chat-cell {
+  margin-left: auto;
 }
 
 .chat-markdown pre {
@@ -2918,6 +2964,16 @@ h1 {
 .ai-dock .chat-form,
 .ai-dock .ai-cost-note {
   flex: 0 0 auto;
+}
+
+/* In the narrow dock, AI replies (often tables) get the full width. */
+.ai-dock .chat-message.from-assistant {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.ai-dock .chat-message.from-user {
+  max-width: 88%;
 }
 
 .ai-dock .chat-messages {
