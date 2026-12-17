@@ -245,10 +245,10 @@ export function WorkbookPanel({
             </span>
           </p>
           {lastEdit && (
-            <p className="sheet-last-edit" title={lastEdit.full ? `Last edited ${lastEdit.full}` : undefined}>
+            <p className="sheet-last-edit" title={lastEdit.full ? `Updated ${lastEdit.full}` : undefined}>
               <span className="sheet-last-edit-avatar" aria-hidden="true">{lastEdit.initial}</span>
               <span>
-                Last edited by <strong>{lastEdit.name}</strong>
+                Updated by <strong>{lastEdit.name}</strong>
                 {lastEdit.when && <> · {lastEdit.when}</>}
               </span>
             </p>

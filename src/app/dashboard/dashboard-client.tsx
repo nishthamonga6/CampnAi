@@ -162,7 +162,20 @@ function DashboardWorkspace({
     };
   }, [isTeamAccount, teamView, otherFilesTick]);
 
-  // Who last changed each sheet: loaded with the workbook and again after every save.
+  // Who last changed each sheet: loaded with the workbook, after every save,
+  // and when you come back to the tab (to pick up teammates' changes).
+  const [editsTick, setEditsTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") setEditsTick((tick) => tick + 1);
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
   useEffect(() => {
     if (book.saveState === "saving") return;
     let cancelled = false;
@@ -175,7 +188,7 @@ function DashboardWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [teamView, book.saveState]);
+  }, [teamView, book.saveState, editsTick]);
 
   const activeEdit = sheetId ? sheetEdits[sheetId] : undefined;
   const lastEdit = activeEdit
@@ -657,6 +670,16 @@ function DashboardWorkspace({
     }
   }
 
+  /** The most recent edit to any of a file's sheets, from the loaded sheet history. */
+  function latestSheetEdit(file: WorkbookFileRecord) {
+    let latest: { by: string; at: string; team?: boolean } | undefined;
+    for (const id of file.sheetIds) {
+      const edit = sheetEdits[id];
+      if (edit && (!latest || edit.at > latest.at)) latest = edit;
+    }
+    return latest;
+  }
+
   /** Members in the team sheets may delete only files they added. */
   function isOwnFile(file: WorkbookFileRecord) {
     const owner = file.uploadedBy ?? file.publishedBy;
@@ -666,7 +689,7 @@ function DashboardWorkspace({
   /** One file in the sidebar. Files in the list this view doesn't show open by switching views. */
   function renderFileRow(file: WorkbookFileRecord, current: boolean, list: "team" | "drafts") {
     // Drafts are all the member's own, so only team files name who added them.
-    const author = list === "team" ? authorLabel(file, teamEmail) : "";
+    const author = list === "team" ? authorLabel(file, teamEmail, current ? latestSheetEdit(file) : undefined) : "";
     const isDraft = list === "drafts";
     return (
       <div className="sidebar-file-entry" key={file.id}>
@@ -1143,7 +1166,16 @@ function DashboardWorkspace({
 }
 
 /** "Added by asha · 2h ago" or "Updated by asha · 5m ago" for files put live by a member. */
-function authorLabel(file: WorkbookFileRecord, teamEmail: string) {
+function authorLabel(
+  file: WorkbookFileRecord,
+  teamEmail: string,
+  latestEdit?: { by: string; at: string; team?: boolean },
+) {
+  // A change to the file's sheets after it was added: show who updated it.
+  const addedAt = file.publishedAt ?? file.uploadedAt;
+  if (latestEdit && addedAt && latestEdit.at > addedAt) {
+    return `Updated by ${personName(latestEdit.by, { team: latestEdit.team || latestEdit.by.toLowerCase() === teamEmail })}`;
+  }
   if (file.publishedBy) {
     const updated = !!file.firstPublishedAt && !!file.publishedAt && file.firstPublishedAt !== file.publishedAt;
     return `${updated ? "Updated" : "Added"} by ${personName(file.publishedBy)}`;
