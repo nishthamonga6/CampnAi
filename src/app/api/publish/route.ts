@@ -16,6 +16,7 @@ import {
 import { createWorkbook } from "@/lib/workbook/model";
 import type { Sheet, Workbook, WorkbookFileRecord } from "@/lib/workbook/types";
 import { parseWorkbook } from "@/lib/workbook/validate";
+import { baselineSheetEdits, nextSheetEdits } from "@/lib/sheet-edits";
 
 export const runtime = "nodejs";
 
@@ -87,7 +88,6 @@ export async function POST(request: Request) {
     if (!sourceSheets.length) return fail("This file's sheets were removed from your workbook, so there is nothing to publish.", 409);
 
     const teamFileId = publishedId(session.email, file.id);
-    const author = session.email.split("@")[0];
     const earlier = (await workspaces.findOne({ _id: teamId }, { projection: { files: 1 } }))?.files?.find(
       (item) => item.id === teamFileId,
     );
@@ -106,7 +106,8 @@ export async function POST(request: Request) {
       const copies = sourceSheets.map((sheet) => ({
         ...structuredClone(sheet),
         id: publishedId(session.email, sheet.id),
-        name: uniqueName(`${sheet.name} · ${author}`, taken),
+        // Plain sheet names: who added or edited a sheet shows above the grid.
+        name: uniqueName(sheet.name, taken),
       }));
       publishedSheetIds = copies.map((sheet) => sheet.id);
       const next = parseWorkbook({
@@ -119,6 +120,12 @@ export async function POST(request: Request) {
       const compressed = gzipSync(Buffer.from(JSON.stringify(next)));
       if (compressed.byteLength > MAX_STORED_BYTES) return fail("The team workbook would be too large with this file.", 413);
 
+      const sheetEdits = nextSheetEdits(
+        team?.sheetEdits ?? baselineSheetEdits(teamWorkbook?.sheets ?? []),
+        next.sheets,
+        session.email,
+        new Date().toISOString(),
+      );
       const revision = team?.revision ?? 0;
       try {
         const result = await workspaces.updateOne(
@@ -128,6 +135,7 @@ export async function POST(request: Request) {
               workbookGzip: new Binary(compressed),
               workbookId: next.id,
               cellCount: next.sheets.reduce((count, sheet) => count + Object.keys(sheet.cells).length, 0),
+              sheetEdits,
               revision: revision + 1,
               updatedAt: new Date(),
             },

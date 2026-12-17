@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Binary, MongoClient, type Db } from "mongodb";
 import { isTeamAccount } from "@/lib/account-auth";
 import type { WorkbookFileRecord } from "@/lib/workbook/types";
+import type { SheetEdit } from "@/lib/sheet-edits";
 
 export type TeamWorkspaceDocument = {
   _id: string;
@@ -13,6 +14,8 @@ export type TeamWorkspaceDocument = {
   revision?: number;
   chatGzip?: Binary;
   files?: WorkbookFileRecord[];
+  /** Who last changed each sheet (see lib/sheet-edits). */
+  sheetEdits?: SheetEdit[];
   updatedAt: Date;
 };
 

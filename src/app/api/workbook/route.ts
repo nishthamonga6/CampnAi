@@ -13,6 +13,7 @@ import {
 } from "@/lib/mongodb";
 import { parseWorkbook } from "@/lib/workbook/validate";
 import type { Workbook } from "@/lib/workbook/types";
+import { baselineSheetEdits, nextSheetEdits, type SheetEdit } from "@/lib/sheet-edits";
 
 export const runtime = "nodejs";
 
@@ -211,6 +212,17 @@ export async function PUT(request: Request) {
       }
     }
 
+    // Record who changed which sheet, comparing with the previous save.
+    const previous = await collection.findOne({ _id: workspaceId }, { projection: { sheetEdits: 1 } });
+    let previousEdits: SheetEdit[] = previous?.sheetEdits ?? [];
+    if (previous && !previous.sheetEdits) {
+      // Saved before edits were tracked: start from the stored sheets so unchanged ones aren't credited.
+      const stored = await collection.findOne({ _id: workspaceId }, { projection: { workbookGzip: 1 } });
+      const storedWorkbook = stored?.workbookGzip ? await readStoredWorkbook(stored as TeamWorkspaceDocument).catch(() => null) : null;
+      previousEdits = storedWorkbook ? baselineSheetEdits(storedWorkbook.sheets) : [];
+    }
+    const sheetEdits = nextSheetEdits(previousEdits, workbook.sheets, session.email, new Date().toISOString());
+
     try {
       const saved = await collection.updateOne(
         expectedRevision === 0
@@ -221,6 +233,7 @@ export async function PUT(request: Request) {
             workbookGzip: new Binary(compressed),
             workbookId: workbook.id,
             cellCount,
+            sheetEdits,
             revision: expectedRevision + 1,
             updatedAt: new Date(),
           },

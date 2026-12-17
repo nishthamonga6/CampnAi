@@ -3436,3 +3436,31 @@ h1 {
     animation-duration: 2.4s;
   }
 }
+
+/* "Last edited by" line under the sheet name */
+.sheet-last-edit {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0 0;
+  color: #6b7789;
+  font-size: 12px;
+}
+
+.sheet-last-edit strong {
+  color: #334155;
+  font-weight: 600;
+}
+
+.sheet-last-edit-avatar {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 50%;
+  color: #075fd0;
+  background: #e8f0fe;
+  font-size: 10px;
+  font-weight: 700;
+}

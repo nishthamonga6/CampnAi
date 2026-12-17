@@ -15,6 +15,7 @@ import { cellCss, selectionRange, type GridSelection } from "./sheet-grid";
 import { useWorkbook } from "./use-workbook";
 import { WorkbookPanel } from "./workbook-panel";
 import { downloadCsv, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
+import { fullTime, personName, relativeTime } from "./people";
 
 type AIProvider = "openai" | "anthropic" | "gemini" | null;
 type PreviewRow = { key: number; values: string[]; styles: CSSProperties[] };
@@ -90,6 +91,7 @@ function DashboardWorkspace({
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [publishingFileId, setPublishingFileId] = useState<string | null>(null);
   const [otherFiles, setOtherFiles] = useState<WorkbookFileRecord[]>([]);
+  const [sheetEdits, setSheetEdits] = useState<Record<string, { by: string; at: string; team?: boolean }>>({});
   const [otherFilesTick, setOtherFilesTick] = useState(0);
   const openedFileRef = useRef(false);
   // Only used on narrow screens, where the AI dock slides in instead of always showing.
@@ -153,6 +155,31 @@ function DashboardWorkspace({
       cancelled = true;
     };
   }, [isTeamAccount, teamView, otherFilesTick]);
+
+  // Who last changed each sheet: loaded with the workbook and again after every save.
+  useEffect(() => {
+    if (book.saveState === "saving") return;
+    let cancelled = false;
+    fetch(`/api/workbook/edits?scope=${teamView ? "team" : "shared"}`, { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result: { edits?: Record<string, { by: string; at: string; team?: boolean }> } | null) => {
+        if (!cancelled && result?.edits) setSheetEdits(result.edits);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [teamView, book.saveState]);
+
+  const activeEdit = sheetId ? sheetEdits[sheetId] : undefined;
+  const lastEdit = activeEdit
+    ? {
+        name: activeEdit.by.toLowerCase() === email.toLowerCase() ? "you" : personName(activeEdit.by, { team: activeEdit.team }),
+        initial: personName(activeEdit.by, { team: activeEdit.team }).charAt(0),
+        when: relativeTime(activeEdit.at),
+        full: fullTime(activeEdit.at),
+      }
+    : undefined;
 
   // Open the file picked in the other list once this view has loaded.
   useEffect(() => {
@@ -634,7 +661,7 @@ function DashboardWorkspace({
           <button
             className={`sidebar-file-button${current && file.sheetIds.includes(sheetId ?? "") ? " selected" : ""}`}
             type="button"
-            title={author ? `${file.name} — ${author}` : file.name}
+            title={author ? `${file.name} — ${author}${file.publishedAt ? `, ${fullTime(file.publishedAt)}` : ""}` : file.name}
             onClick={() => (current ? selectFile(file) : onOpen?.(list, file.id))}
           >
             <FileIcon />
@@ -643,7 +670,7 @@ function DashboardWorkspace({
               {author && <small className="sidebar-file-author">{author}</small>}
               {isDraft && (
                 <small className={`sidebar-file-author${file.liveAt ? " is-live" : ""}`}>
-                  {file.liveAt ? `Live · ${timeAgo(file.liveAt)}` : "Draft · not live"}
+                  {file.liveAt ? `Live · ${relativeTime(file.liveAt)}` : "Draft · not live"}
                 </small>
               )}
             </span>
@@ -1045,6 +1072,7 @@ function DashboardWorkspace({
                     setActiveSheet={book.setActiveSheet}
                     addSheets={book.addSheets}
                     files={files}
+                    lastEdit={lastEdit}
                     onImportedFile={registerImportedFile}
                     notify={setNotice}
                   />
@@ -1100,19 +1128,8 @@ function DashboardWorkspace({
 /** "Added by asha · 2h ago" or "Updated by asha · 5m ago" for files put live by a member. */
 function authorLabel(file: WorkbookFileRecord) {
   if (!file.publishedBy) return "";
-  const who = file.publishedBy.split("@")[0];
   const updated = !!file.firstPublishedAt && !!file.publishedAt && file.firstPublishedAt !== file.publishedAt;
-  return `${updated ? "Updated" : "Added"} by ${who}${file.publishedAt ? ` · ${timeAgo(file.publishedAt)}` : ""}`;
-}
-
-function timeAgo(iso: string) {
-  const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (!Number.isFinite(seconds)) return "";
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
-  if (seconds < 30 * 86_400) return `${Math.floor(seconds / 86_400)}d ago`;
-  return new Date(iso).toLocaleDateString();
+  return `${updated ? "Updated" : "Added"} by ${personName(file.publishedBy)}`;
 }
 
 function BrandMark() {
