@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 /** Two steps: send a code to the email, then enter the code and a new password. */
 function ForgotPasswordForm({ onBack, onDone }: { onBack: () => void; onDone: () => void }) {
@@ -11,6 +11,7 @@ function ForgotPasswordForm({ onBack, onDone }: { onBack: () => void; onDone: ()
   const [message, setMessage] = useState("");
   const [notice, setNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   async function post(url: string, body: Record<string, unknown>) {
     const response = await fetch(url, {
@@ -52,10 +53,12 @@ function ForgotPasswordForm({ onBack, onDone }: { onBack: () => void; onDone: ()
     setIsSubmitting(true);
     try {
       await post("/api/auth/reset", { email, code: data.get("code"), password: data.get("password") });
+      // The code is used up now: keep the form locked while the dashboard opens.
+      setIsSigningIn(true);
+      setNotice("Password changed. Opening your dashboard…");
       onDone();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not reset the password.");
-    } finally {
       setIsSubmitting(false);
     }
   }
@@ -132,13 +135,13 @@ function ForgotPasswordForm({ onBack, onDone }: { onBack: () => void; onDone: ()
         />
       </div>
       <div className="form-options">
-        <button type="button" className="text-link link-button" onClick={() => void sendCode()} disabled={isSubmitting}>
+        <button type="button" className="text-link link-button" onClick={() => void sendCode()} disabled={isSubmitting || isSigningIn}>
           Send a new code
         </button>
         <button type="button" className="text-link link-button" onClick={onBack}>Back to sign in</button>
       </div>
-      <button className="submit-button" type="submit" disabled={isSubmitting}>
-        <span>{isSubmitting ? "Please wait…" : "Reset password and sign in"}</span>
+      <button className="submit-button" type="submit" disabled={isSubmitting || isSigningIn}>
+        <span>{isSigningIn ? "Signing you in…" : isSubmitting ? "Checking code…" : "Reset password and sign in"}</span>
       </button>
       <p className="form-message" role="alert" aria-live="polite">{message}</p>
     </form>
@@ -147,6 +150,11 @@ function ForgotPasswordForm({ onBack, onDone }: { onBack: () => void; onDone: ()
 
 export default function Home() {
   const router = useRouter();
+
+  // Load the dashboard in the background so it opens quickly after signing in.
+  useEffect(() => {
+    router.prefetch("/dashboard");
+  }, [router]);
   const [message, setMessage] = useState("");
   const [authMode, setAuthMode] = useState<"signin" | "signup" | "forgot">("signin");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -176,13 +184,14 @@ export default function Home() {
 
       if (!response.ok) {
         setMessage(result.error ?? "Unable to sign in. Please try again.");
+        setIsSubmitting(false);
         return;
       }
 
+      // Signed in: keep the button busy until the dashboard has opened.
       router.push("/dashboard");
     } catch {
       setMessage("Could not reach the sign-in service. Check your connection.");
-    } finally {
       setIsSubmitting(false);
     }
   }
@@ -315,7 +324,7 @@ export default function Home() {
               type="submit"
               disabled={isSubmitting}
             >
-              <span>{isSubmitting ? "Please wait…" : authMode === "signin" ? "Sign in" : "Create account"}</span>
+              <span>{isSubmitting ? (authMode === "signin" ? "Signing in…" : "Creating account…") : authMode === "signin" ? "Sign in" : "Create account"}</span>
               {!isSubmitting && authMode === "signin" && <ArrowIcon />}
             </button>
             <p className="form-message" role="alert" aria-live="polite">
