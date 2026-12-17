@@ -83,11 +83,18 @@ export async function workspaceIdForRequest(
   return teamWorkspaceIdSeeded(db);
 }
 
+// Once the team workspace is known to exist, later requests skip the lookup.
+let teamWorkspaceKnown = false;
+
 /** The shared team workspace id, first copying the legacy team account's data into it if needed. */
 export async function teamWorkspaceIdSeeded(db: Db): Promise<string> {
   const destinationId = sharedWorkspaceId();
+  if (teamWorkspaceKnown) return destinationId;
   const workspaces = db.collection<TeamWorkspaceDocument>("workspaces");
-  if (await workspaces.findOne({ _id: destinationId }, { projection: { _id: 1 } })) return destinationId;
+  if (await workspaces.findOne({ _id: destinationId }, { projection: { _id: 1 } })) {
+    teamWorkspaceKnown = true;
+    return destinationId;
+  }
 
   const ownerEmail = process.env.CAMPNAI_TEAM_EMAIL?.trim().toLowerCase();
   if (!ownerEmail || !ownerEmail.endsWith("@campnai.com")) return destinationId;
