@@ -3311,3 +3311,31 @@ h1 {
   font-size: 10.5px;
   line-height: 1.45;
 }
+
+.update-banner {
+  position: fixed;
+  z-index: 10;
+  top: 14px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 10px;
+  color: #fff;
+  background: #1b2b45;
+  box-shadow: 0 8px 24px rgba(15, 25, 45, 0.25);
+  font-size: 12.5px;
+  transform: translateX(-50%);
+}
+
+.update-banner button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  color: #1b2b45;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
