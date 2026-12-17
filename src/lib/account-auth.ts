@@ -49,9 +49,27 @@ export async function hashAccountPassword(password: string) {
   return { salt, hash: hash.toString("hex") };
 }
 
+/**
+ * The ways one typed password can reach the server: as typed, without stray
+ * spaces from pasting or autofill, and in either Unicode form (macOS and phones
+ * may send accented letters or curly quotes differently at sign-up and sign-in).
+ */
+export function passwordVariants(password: string) {
+  const variants = new Set<string>();
+  for (const form of [password, password.normalize("NFC"), password.normalize("NFD"), password.normalize("NFKC")]) {
+    variants.add(form);
+    variants.add(form.trim());
+    variants.add(`${form.trim()} `); // a space pasted in at sign-up
+  }
+  return [...variants].filter((variant) => variant.length > 0);
+}
+
 export async function verifyAccountPassword(password: string, salt: string, expectedHash: string) {
   if (!/^[a-f0-9]{32}$/.test(salt) || !/^[a-f0-9]{128}$/.test(expectedHash)) return false;
-  const actual = await derivePassword(password, salt);
   const expected = Buffer.from(expectedHash, "hex");
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  for (const variant of passwordVariants(password)) {
+    const actual = await derivePassword(variant, salt);
+    if (actual.length === expected.length && timingSafeEqual(actual, expected)) return true;
+  }
+  return false;
 }
