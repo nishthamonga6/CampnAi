@@ -3464,3 +3464,37 @@ h1 {
   font-size: 10px;
   font-weight: 700;
 }
+
+/* Keep the account and Sign out pinned at the bottom of the sidebar on short
+   screens: the file lists shrink and scroll instead of pushing it off-screen. */
+@media (min-width: 851px) {
+  .dashboard-sidebar {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .dashboard-sidebar > .dashboard-brand,
+  .dashboard-sidebar > .sidebar-label,
+  .dashboard-sidebar > .sidebar-link,
+  .dashboard-sidebar > .sidebar-bottom {
+    flex-shrink: 0;
+  }
+
+  .dashboard-sidebar > .sidebar-files {
+    flex: 0 1 auto;
+    min-height: 90px;
+  }
+
+  .dashboard-sidebar .sidebar-file-list {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .dashboard-sidebar .sidebar-file-list > .sidebar-upload-button {
+    position: sticky;
+    bottom: 0;
+    width: 100%;
+    background: #fff;
+    box-shadow: 0 -8px 10px #fff;
+  }
+}
