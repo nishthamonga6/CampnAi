@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
 import {
   describeMongoError,
@@ -6,12 +6,14 @@ import {
   logMongoError,
   MongoConfigurationError,
   teamViewOnlyResponse,
+  sharedWorkspaceId,
   teamWorkspaceId,
   workspaceIdForRequest,
   type TeamWorkspaceDocument,
 } from "@/lib/mongodb";
 import type { WorkbookFileRecord } from "@/lib/workbook/types";
 import { isTeamAccount } from "@/lib/account-auth";
+import { recordActivity } from "@/lib/activity-log";
 
 export const runtime = "nodejs";
 
@@ -128,6 +130,14 @@ export async function POST(request: Request) {
       { _id: workspaceId },
       { $addToSet: { files: file }, $set: { updatedAt: new Date() } },
     );
+    if (workspaceId === sharedWorkspaceId()) {
+      after(() =>
+        recordActivity(db, [{
+          at: new Date(), who: session.email, action: "added file", file: file.name, fileId: file.id,
+          summary: `${session.email} added file "${file.name}" to the team sheets`,
+        }]),
+      );
+    }
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     return databaseErrorResponse(error, "save");
@@ -150,12 +160,13 @@ export async function DELETE(request: Request) {
     const db = await getMongoDb();
     const workspaceId = await workspaceIdForRequest(db, session.email, request.url, "write");
     if (!workspaceId) return teamViewOnlyResponse();
+    const isTeamSheets = workspaceId === sharedWorkspaceId();
+    const target = isTeamSheets
+      ? (await db.collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION).findOne({ _id: workspaceId }, { projection: { files: 1 } }))
+          ?.files?.find((item) => item.id === fileId)
+      : undefined;
     // Members can remove only the team files they added themselves.
     if (!isTeamAccount(session.email) && workspaceId !== teamWorkspaceId(session.email)) {
-      const workspace = await db
-        .collection<TeamWorkspaceDocument>(WORKSPACE_COLLECTION)
-        .findOne({ _id: workspaceId }, { projection: { files: 1 } });
-      const target = workspace?.files?.find((item) => item.id === fileId);
       const owner = target?.uploadedBy ?? target?.publishedBy;
       if (target && owner?.toLowerCase() !== session.email.toLowerCase()) {
         return NextResponse.json(
@@ -169,6 +180,14 @@ export async function DELETE(request: Request) {
       { $pull: { files: { id: fileId } }, $set: { updatedAt: new Date() } },
     );
     await db.collection<{ _id: string; workspaceId: string; fileId: string }>(CHUNK_COLLECTION).deleteMany({ workspaceId, fileId });
+    if (isTeamSheets && target) {
+      after(() =>
+        recordActivity(db, [{
+          at: new Date(), who: session.email, action: "deleted file", file: target.name, fileId,
+          summary: `${session.email} deleted file "${target.name}" from the team sheets`,
+        }]),
+      );
+    }
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     return databaseErrorResponse(error, "save");

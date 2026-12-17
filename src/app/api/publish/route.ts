@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Binary } from "mongodb";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { isTeamAccount } from "@/lib/account-auth";
 import { getTeamSession } from "@/lib/auth";
 import {
@@ -17,6 +17,7 @@ import { createWorkbook } from "@/lib/workbook/model";
 import type { Sheet, Workbook, WorkbookFileRecord } from "@/lib/workbook/types";
 import { parseWorkbook } from "@/lib/workbook/validate";
 import { baselineSheetEdits, nextSheetEdits } from "@/lib/sheet-edits";
+import { recordActivity } from "@/lib/activity-log";
 
 export const runtime = "nodejs";
 
@@ -182,6 +183,16 @@ export async function POST(request: Request) {
     // Mark the member's draft as live, so their list can show it.
     await workspaces.updateOne({ _id: memberId, "files.id": file.id }, { $set: { "files.$.liveAt": now } });
 
+    after(() =>
+      recordActivity(db, [{
+        at: new Date(now),
+        who: session.email,
+        action: earlier ? "updated live copy" : "went live",
+        file: file.name,
+        fileId: teamFileId,
+        summary: `${session.email} ${earlier ? "updated the live copy of" : "put"} "${file.name}"${earlier ? "" : " live on the team sheets"} (${sourceSheets.map((sheet) => sheet.name).join(", ")})`,
+      }]),
+    );
     return NextResponse.json({ ok: true, file: record, liveAt: now, updated: !!earlier });
   } catch (error) {
     if (!(error instanceof MongoConfigurationError)) logMongoError("api/publish", error);

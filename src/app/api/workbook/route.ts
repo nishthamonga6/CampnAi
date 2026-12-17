@@ -1,12 +1,13 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Binary, type Db } from "mongodb";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getTeamSession } from "@/lib/auth";
 import {
   describeMongoError,
   getMongoDb,
   logMongoError,
   MongoConfigurationError,
+  sharedWorkspaceId,
   teamViewOnlyResponse,
   workspaceIdForRequest,
   type TeamWorkspaceDocument,
@@ -14,6 +15,7 @@ import {
 import { parseWorkbook } from "@/lib/workbook/validate";
 import type { Workbook } from "@/lib/workbook/types";
 import { baselineSheetEdits, nextSheetEdits, type SheetEdit } from "@/lib/sheet-edits";
+import { recordActivity, workbookActivity } from "@/lib/activity-log";
 
 export const runtime = "nodejs";
 
@@ -212,8 +214,13 @@ export async function PUT(request: Request) {
       }
     }
 
-    // Record who changed which sheet, comparing with the previous save.
-    const previous = await collection.findOne({ _id: workspaceId }, { projection: { sheetEdits: 1 } });
+    // Record who changed which sheet, comparing with the previous save. For the
+    // team sheets also keep the previous copy, to log exactly what changed.
+    const isTeamSheets = workspaceId === sharedWorkspaceId();
+    const previous = await collection.findOne(
+      { _id: workspaceId },
+      { projection: isTeamSheets ? { sheetEdits: 1, workbookGzip: 1 } : { sheetEdits: 1 } },
+    );
     let previousEdits: SheetEdit[] = previous?.sheetEdits ?? [];
     if (previous && !previous.sheetEdits) {
       // Saved before edits were tracked: start from the stored sheets so unchanged ones aren't credited.
@@ -260,6 +267,23 @@ export async function PUT(request: Request) {
         }
       }
       return workbookConflictResponse(db, workspaceId);
+    }
+    if (isTeamSheets) {
+      // After the reply: write who changed what to activity_log.
+      const previousGzip = previous?.workbookGzip;
+      const who = session.email;
+      const at = new Date();
+      after(async () => {
+        let before: Workbook | null = null;
+        try {
+          before = previousGzip
+            ? (JSON.parse(gunzipSync(previousGzip.value(), { maxOutputLength: MAX_JSON_BYTES }).toString("utf8")) as Workbook)
+            : null;
+        } catch {
+          before = null;
+        }
+        await recordActivity(db, workbookActivity(before, workbook, who, at));
+      });
     }
     return NextResponse.json({ revision: expectedRevision + 1 });
   } catch (error) {
