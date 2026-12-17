@@ -58,6 +58,7 @@ export function WorkbookPanel({
   addSheets,
   files,
   lastEdit,
+  onShowHistory,
   onImportedFile,
   notify,
 }: {
@@ -80,6 +81,8 @@ export function WorkbookPanel({
   files: WorkbookFileRecord[];
   /** Who last changed this sheet, already formatted. */
   lastEdit?: { name: string; initial: string; when: string; full: string };
+  /** Opens the list of who changed what (team sheets only). */
+  onShowHistory?: () => void;
   onImportedFile: (file: File, sheets: Sheet[], workbook: Workbook, notes: string[], contentHash: string) => Promise<void>;
   notify: (message: string) => void;
 }) {
@@ -244,13 +247,25 @@ export function WorkbookPanel({
               {saveState === "saving" ? "Saving…" : saveState === "error" ? "Cloud save failed" : saveState === "local" ? "Saved in this browser only" : "Saved to team workspace"}
             </span>
           </p>
-          {lastEdit && (
-            <p className="sheet-last-edit" title={lastEdit.full ? `Updated ${lastEdit.full}` : undefined}>
-              <span className="sheet-last-edit-avatar" aria-hidden="true">{lastEdit.initial}</span>
-              <span>
-                Updated by <strong>{lastEdit.name}</strong>
-                {lastEdit.when && <> · {lastEdit.when}</>}
-              </span>
+          {(lastEdit || onShowHistory) && (
+            <p className="sheet-last-edit">
+              {lastEdit && (
+                <>
+                  <span className="sheet-last-edit-avatar" aria-hidden="true">{lastEdit.initial}</span>
+                  <span title={lastEdit.full ? `Updated ${lastEdit.full}` : undefined}>
+                    Updated by <strong>{lastEdit.name}</strong>
+                    {lastEdit.when && <> · {lastEdit.when}</>}
+                  </span>
+                </>
+              )}
+              {onShowHistory && (
+                <>
+                  {lastEdit && <span aria-hidden="true">·</span>}
+                  <button type="button" className="sheet-history-link" onClick={onShowHistory}>
+                    {lastEdit ? "See what changed" : "Change history"}
+                  </button>
+                </>
+              )}
             </p>
           )}
         </div>

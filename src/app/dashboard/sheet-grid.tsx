@@ -233,6 +233,15 @@ export function SheetGrid({
 
   const visibleRowsAll = useMemo(() => [...frozenRows, ...bodyRows], [frozenRows, bodyRows]);
 
+  // Bring the focused cell into view when the selection is set from outside the grid.
+  const focusRow = selection.focus.row;
+  const focusCol = selection.focus.col;
+  useEffect(() => {
+    scrollIntoView(focusRow, focusCol);
+    // Only when the focused cell changes, not when the grid re-measures.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRow, focusCol]);
+
   const move = (dRow: number, dCol: number, extend: boolean) => {
     const index = visibleRowsAll.indexOf(selection.focus.row);
     const nextIndex = Math.min(visibleRowsAll.length - 1, Math.max(0, (index < 0 ? 0 : index) + dRow));

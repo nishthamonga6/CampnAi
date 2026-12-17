@@ -15,6 +15,7 @@ import { useWorkbook } from "./use-workbook";
 import { WorkbookPanel } from "./workbook-panel";
 import { downloadCsv, downloadXlsx, readSpreadsheetFile } from "./workbook-io";
 import { fullTime, personName, relativeTime } from "./people";
+import { ChangeHistory } from "./change-history";
 
 type AIProvider = "openai" | "anthropic" | "gemini" | null;
 type PreviewRow = { key: number; values: string[]; styles: CSSProperties[] };
@@ -97,6 +98,7 @@ function DashboardWorkspace({
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [publishingFileId, setPublishingFileId] = useState<string | null>(null);
   const [otherFiles, setOtherFiles] = useState<WorkbookFileRecord[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [sheetEdits, setSheetEdits] = useState<Record<string, { by: string; at: string; team?: boolean }>>({});
   const [otherFilesTick, setOtherFilesTick] = useState(0);
   const openedFileRef = useRef(false);
@@ -701,6 +703,21 @@ function DashboardWorkspace({
     return latest;
   }
 
+  /** From the change history: open the sheet and select the changed cell. */
+  function jumpToCell(targetSheetId: string, cell: string) {
+    const ref = parseA1(cell);
+    if (!workbook?.sheets.some((item) => item.id === targetSheetId)) {
+      setNotice("That sheet is no longer in the team sheets.");
+      return;
+    }
+    if (targetSheetId !== sheetId) book.setActiveSheet(targetSheetId);
+    if (ref) setSelectionState({ sheetId: targetSheetId, value: { anchor: ref, focus: ref } });
+    setHistoryOpen(false);
+    window.requestAnimationFrame(() =>
+      document.querySelector(".workbook-card")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  }
+
   /** Members in the team sheets may delete only files they added. */
   function isOwnFile(file: WorkbookFileRecord) {
     const owner = file.uploadedBy ?? file.publishedBy;
@@ -1134,6 +1151,7 @@ function DashboardWorkspace({
                     addSheets={book.addSheets}
                     files={files}
                     lastEdit={lastEdit}
+                    onShowHistory={isTeamAccount || teamView ? () => setHistoryOpen(true) : undefined}
                     onImportedFile={registerImportedFile}
                     notify={setNotice}
                   />
@@ -1156,6 +1174,16 @@ function DashboardWorkspace({
       </main>
 
       {/* The AI automator stays docked on the right; on narrow screens it slides in. */}
+      {historyOpen && (
+        <ChangeHistory
+          sheetId={sheetId}
+          sheetName={sheet?.name}
+          me={email}
+          teamEmail={teamEmail}
+          onClose={() => setHistoryOpen(false)}
+          onJump={jumpToCell}
+        />
+      )}
       <aside className="ai-dock" id="ai-automator" aria-label="AI automator">
         <button type="button" className="ai-dock-close" aria-label="Close AI automator" onClick={() => setAiDockOpen(false)}>
           ×
