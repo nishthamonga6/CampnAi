@@ -85,6 +85,8 @@ function DashboardWorkspace({
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [publishingFileId, setPublishingFileId] = useState<string | null>(null);
+  // Only used on narrow screens, where the AI dock slides in instead of always showing.
+  const [aiDockOpen, setAiDockOpen] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const deferredSearch = useDeferredValue(search);
 
@@ -582,7 +584,7 @@ function DashboardWorkspace({
   }
 
   return (
-    <div className="dashboard-shell">
+    <div className={`dashboard-shell has-ai-dock${aiDockOpen ? " ai-dock-open" : ""}`}>
       <aside className="dashboard-sidebar">
         <Link className="brand dashboard-brand" href="/dashboard" aria-label="CampnAi dashboard">
           <BrandMark />
@@ -729,7 +731,9 @@ function DashboardWorkspace({
                     : "Your uploads and changes are private. Use the publish button next to a file to share it on the team sheets."}
               </p>
             </div>
-            <a className="browse-button automator-jump" href="#ai-automator">Open AI Automator</a>
+            <button type="button" className="browse-button automator-jump" onClick={() => setAiDockOpen(true)}>
+              Open AI Automator
+            </button>
           </div>
 
           <div className="stats-grid" aria-label="CSV summary">
@@ -937,24 +941,6 @@ function DashboardWorkspace({
                 )}
               </section>
 
-              {committed && (
-                <div id="ai-automator">
-                  <AssistantPanel
-                    aiProvider={aiProvider}
-                    workbook={committed}
-                    sheet={findSheet(committed, committed.activeSheetId) ?? sheet}
-                    selectionRange={rangeToA1(selectionRange(selection))}
-                    previewPending={!!book.preview}
-                    store={book.store}
-                    onSendingChange={setAiBusy}
-                    applyConfirmed={teamView ? refuseTeamEdit : book.applyConfirmed}
-                    undo={book.undo}
-                    exportFile={exportFile}
-                    icons={{ sparkle: <SparkleIcon />, send: <SendIcon />, lock: <LockIcon /> }}
-                  />
-                </div>
-              )}
-
               <details className="editor-disclosure" open>
                 <summary>
                   <span>
@@ -1002,6 +988,34 @@ function DashboardWorkspace({
           </p>
         </section>
       </main>
+
+      {/* The AI automator stays docked on the right; on narrow screens it slides in. */}
+      <aside className="ai-dock" id="ai-automator" aria-label="AI automator">
+        <button type="button" className="ai-dock-close" aria-label="Close AI automator" onClick={() => setAiDockOpen(false)}>
+          ×
+        </button>
+        {committed && sheet ? (
+          <AssistantPanel
+            aiProvider={aiProvider}
+            workbook={committed}
+            sheet={findSheet(committed, committed.activeSheetId) ?? sheet}
+            selectionRange={rangeToA1(selectionRange(selection))}
+            previewPending={!!book.preview}
+            store={book.store}
+            onSendingChange={setAiBusy}
+            applyConfirmed={teamView ? refuseTeamEdit : book.applyConfirmed}
+            undo={book.undo}
+            exportFile={exportFile}
+            icons={{ sparkle: <SparkleIcon />, send: <SendIcon />, lock: <LockIcon /> }}
+          />
+        ) : (
+          <div className="ai-dock-loading">
+            <SparkleIcon />
+            <p>{book.loadError ? "The AI automator will be ready once your workbook loads." : "Loading the AI automator…"}</p>
+          </div>
+        )}
+      </aside>
+      {aiDockOpen && <button type="button" className="ai-dock-backdrop" aria-label="Close AI automator" onClick={() => setAiDockOpen(false)} />}
     </div>
   );
 }
